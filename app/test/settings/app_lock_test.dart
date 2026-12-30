@@ -1,10 +1,24 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:paperdeck/core/storage/app_settings.dart';
 import 'package:paperdeck/features/security/app_lock.dart';
 import 'package:paperdeck/l10n/gen/app_localizations.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('the first start turns the lock on with a secure device lock and later respects the setting', () async {
+    for (final secured in [true, false]) {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      await applyLockDefault(prefs, secured: () async => secured);
+      expect(AppSettings.load(prefs).biometricLock, secured);
+      await prefs.setBool('biometricLock', false);
+      await applyLockDefault(prefs, secured: () async => true);
+      expect(AppSettings.load(prefs).biometricLock, isFalse);
+    }
+  });
+
   testWidgets('covers first frame, retries and only relocks after more than 30 seconds', (tester) async {
     var now = DateTime(2026);
     var attempts = 0;

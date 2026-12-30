@@ -7,6 +7,7 @@ import 'package:sqflite/sqflite.dart';
 
 import 'app/app.dart';
 import 'features/push/push_bootstrap.dart';
+import 'features/security/app_lock.dart';
 import 'core/accounts/session.dart';
 import 'core/data/retry_policy.dart';
 import 'core/storage/app_settings.dart';
@@ -18,6 +19,7 @@ Future<void> main(List<String> args) async {
   if (args.contains("--unifiedpush-bg")) return unifiedPushBackground();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   final prefs = await SharedPreferences.getInstance();
+  await applyLockDefault(prefs);
   final db = await CacheDb.open(
     p.join(await getDatabasesPath(), 'paperdeck_cache.db'),
   );

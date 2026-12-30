@@ -5,6 +5,7 @@ import 'package:local_auth_android/local_auth_android.dart';
 import 'package:local_auth_darwin/local_auth_darwin.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/widgets/common.dart';
 
@@ -34,6 +35,27 @@ Future<bool> authenticateDevice(BuildContext context) async {
   }
 }
 
+/// Unlocks the app. Without any device lock left there is nothing to ask for, and nobody may be locked out for good.
+Future<bool> unlockApp(BuildContext context) async {
+  try {
+    if (!await LocalAuthentication().isDeviceSupported()) return true;
+  } on Exception {
+    // Ask then.
+  }
+  return context.mounted && await authenticateDevice(context);
+}
+
+/// The first start turns the app lock on if the device has a secure lock. Later the setting decides.
+Future<void> applyLockDefault(SharedPreferences prefs, {Future<bool> Function()? secured}) async {
+  const key = 'biometricLock';
+  if (prefs.containsKey(key)) return;
+  try {
+    await prefs.setBool(key, await (secured ?? LocalAuthentication().isDeviceSupported)());
+  } on Exception {
+    return; // Asked again with the next start.
+  }
+}
+
 /// Keep navigation state alive, but exclude the whole router from painting,
 /// accessibility and keyboard input until the device owner authenticates.
 class AppLock extends StatefulWidget {
@@ -42,7 +64,7 @@ class AppLock extends StatefulWidget {
     required this.enabled,
     required this.child,
     this.protectScreen = false,
-    this.authenticate = authenticateDevice,
+    this.authenticate = unlockApp,
     this.now = DateTime.now,
     this.covered,
   });
