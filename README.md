@@ -1,3 +1,15 @@
+> **Geänderte Fassung (Fork).** Dieses Repository ist eine veränderte Fassung von
+> [daschmidt1994/paperdeck](https://github.com/daschmidt1994/paperdeck), Stand 30.12.2026, auf Basis von 0.1.19.
+> Lizenz unverändert GPL-3.0-only. Geändert wurde:
+>
+> - Listen, Labels, Ansichten, Startseite und Details erscheinen sofort aus dem lokalen Cache und werden im Hintergrund aktualisiert.
+> - Geöffnete Dokumente bleiben bis zu einer einstellbaren Größe auf dem Gerät, Miniaturen und neue Dokumente werden im WLAN vorgeladen.
+> - Suche ohne Verbindung über Titel, Korrespondent, Dokumenttyp, Tags, Datum und ASN.
+> - Datenbank, Dokumente und Miniaturen sind verschlüsselt (abschaltbar), die App-Sperre ist beim ersten Start an.
+> - Eigene Variante `mb` („Paperdeck MB“, `io.github.mbochmann.paperdeck`), die neben dem Original läuft. Ohne FCM und ohne Update-Prüfung; Push geht über UnifiedPush.
+>
+> Fehler dieser Fassung bitte nicht beim Originalprojekt melden. Alles Weitere unten beschreibt das Original.
+
 <div align="center">
 
 # Paperdeck
