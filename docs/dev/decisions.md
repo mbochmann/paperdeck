@@ -77,3 +77,57 @@ scan of that index. The publication job adds version tags to the same digest
 after both scans and the app jobs succeed. No second build can change the
 layers between scanning and tagging. A failed run can leave an untagged
 manifest in GHCR. See the [CI reference](ci.md) for retry constraints.
+
+## 6. Encrypt what is stored on the device
+
+Documents are private and phones get lost, so documents, thumbnails, offline copies, the upload queue and both
+databases are encrypted by default. Only established libraries are used:
+
+- Databases: SQLite3 Multiple Ciphers, selected as the `sqlite3` package's own build option, with the SQLCipher scheme
+  and a random raw key. The operating system's SQLite cannot encrypt.
+- Files: libsodium's `crypto_secretstream_xchacha20poly1305` in chunks of 64 KiB. Reordered, cut or changed chunks are
+  detected; such a file counts as broken and is loaded again.
+- One random 256-bit key per installation, held in `flutter_secure_storage` next to the API tokens, i.e. protected by a
+  key in the Android Keystore.
+
+Turning the setting on or off closes the storage, converts databases and kept files and opens it again. It is
+refused while a sync or an upload runs, and taken back with a notice when it fails, for example without space for the
+copy. A process started by a push opens its databases for every push anew. An interrupted conversion continues at the next start. The previous plain file is removed, not
+overwritten: flash storage gives no guarantee for overwriting anyway. When the key is gone (the secure storage drops an
+entry it cannot decrypt), or the cache database is damaged, the stored data is deleted and loaded again from the server.
+Unsent uploads and the choice of documents kept offline are lost in that case. An error while reading the key only
+delays the start; it counts as loss after five starts in a row.
+
+What this protects against: reading the app's files from a backup, a copied data partition, a file manager with root
+access on a switched-off phone, or a repair shop. What it does not protect against:
+
+- Someone who has the unlocked phone. That is what the app lock is for, which only covers the screen.
+- Malware with root rights or the app's own rights while the app runs: the key is then in memory.
+- Copies that leave the app on request: a shared or saved document, "open with" and the ZIP export are plain by nature.
+  Copies for sharing go to the app-private cache and are removed ten minutes later or at the next start.
+- Files shared into the app, picked files and scanned pages lie unencrypted in the app-private cache until they are
+  queued or sent. Leftovers are removed at the next start, files shared less than ten minutes ago at the one after.
+- Settings and what the home-screen widget shows are stored in plain text inside the app's private directory. Titles
+  are only handed over while a widget is placed, and can be turned off.
+- Notifications already shown, and the server or the connection to it.
+
+## 7. Show stored data first, but never against the server's will
+
+A stored copy is shown before the server answers. Between a revoked permission and the next answer of the
+server, the app therefore still shows what it knew; without a connection it does so until there is one. This is inherent
+in offline use. After that:
+
+- 401: nothing stored for the account is shown or handed out until the server accepts it again. The data stays on the
+  device, because an expired token is usually renewed.
+- 403 or 404 for one document: it disappears from the screen, and with its file from the device.
+- 403 for a list: the list is not shown. Everything about documents is deleted if the server also refuses the list of all
+  documents.
+- A sync that no longer lists a document asks for it by id once more and then deletes it, with its file.
+
+Data is only deleted on an answer that Paperless itself gave (a `detail` text or the `X-Api-Version` header). A reverse
+proxy with a stopped server behind it also answers 404, a web application firewall 403, and Paperless-ngx 3 a plain 400
+for a host name it does not know (`PAPERLESS_URL`, `PAPERLESS_ALLOWED_HOSTS`). Such a 400 or 404, server errors (5xx) and
+timeouts count as unreachable: stored data stays on show and nothing is removed.
+
+Versions are compared by `modified`, because Paperless-ngx offers no checksum in lists. Changing only metadata therefore also
+reloads the file.

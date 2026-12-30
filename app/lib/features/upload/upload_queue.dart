@@ -87,9 +87,8 @@ class UploadQueue {
 
   Future<void> save(String id, String name, Uint8List bytes, UploadMetadata metadata) async {
     final file = await _file(id);
-    await file.parent.create(recursive: true);
     try {
-      await file.writeAsBytes(bytes, flush: true);
+      await db.files.writeBytes(file, bytes);
       await db.putUploadQueue(
         account,
         QueuedUpload(id: id, name: name, path: id, created: DateTime.now(), metadata: metadata.toJson()),
@@ -100,7 +99,7 @@ class UploadQueue {
     }
   }
 
-  UploadFile source(QueuedUpload item) => UploadFile(item.name, () async => (await _file(item.path)).readAsBytes());
+  UploadFile source(QueuedUpload item) => UploadFile(item.name, () async => db.files.read(await _file(item.path)));
 
   Future<void> mark(QueuedUpload item, String? error) => db.setUploadError(account, item.id, error);
 

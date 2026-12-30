@@ -148,7 +148,7 @@ class _MergeScreenState extends ConsumerState<MergeScreen> {
                                 children: [
                                   DocumentThumbnail(
                                     docId: doc.id,
-                                    version: doc.modified?.toIso8601String() ?? '',
+                                    version: doc.version ?? '',
                                     width: 40,
                                     height: 54,
                                     radius: 6,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -11,6 +12,7 @@ import '../../core/accounts/session.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/api/models.dart';
 import '../../core/data/repository.dart';
+import '../../core/storage/local_storage.dart';
 import '../../core/widgets/common.dart';
 import '../documents/document_results.dart';
 import 'amount.dart';
@@ -208,6 +210,8 @@ class _PaymentFormState extends ConsumerState<PaymentForm> {
           sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
         ),
       );
+      await file.delete();
+      sweepSharedFilesLater().ignore();
     } catch (e) {
       if (mounted) showErrorSnack(context, e);
     }

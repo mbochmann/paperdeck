@@ -3,12 +3,14 @@ package at.daschmidt.paperdeck
 import android.app.LocaleManager
 import android.content.ContentResolver
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.LocaleList
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.view.WindowManager
 import com.google.android.play.core.integrity.IntegrityManagerFactory
@@ -68,9 +70,19 @@ class MainActivity : FlutterFragmentActivity() {
         // The notification permission only exists from Android 13 (lib/features/push/notification_permission.dart).
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "paperdeck/device")
             .setMethodCallHandler { call, result ->
-                if (call.method == "sdkInt") result.success(Build.VERSION.SDK_INT) else result.notImplemented()
+                when (call.method) {
+                    "sdkInt" -> result.success(Build.VERSION.SDK_INT)
+                    "unmetered" -> result.success(unmetered())
+                    else -> result.notImplemented()
+                }
             }
     }
+
+    // Large downloads ahead of time (lib/features/sync/preloader.dart) are neither for metered networks nor for an
+    // almost empty battery.
+    private fun unmetered(): Boolean =
+        !getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered &&
+            !getSystemService(PowerManager::class.java).isPowerSaveMode
 
     // Per-app language of Android 13+ (lib/core/i18n/platform_locale.dart). Older versions answer null: the app
     // setting is all there is. FlutterFragmentActivity is no AppCompatActivity, so AppCompat cannot do this.

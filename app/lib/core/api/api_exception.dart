@@ -23,7 +23,14 @@ enum ApiErrorKind {
 }
 
 class ApiException implements Exception {
-  ApiException(this.kind, {this.statusCode, this.message, this.fieldErrors = const {}, this.certificateSha256});
+  ApiException(
+    this.kind, {
+    this.statusCode,
+    this.message,
+    this.fieldErrors = const {},
+    this.certificateSha256,
+    this.fromPaperless = false,
+  });
 
   final ApiErrorKind kind;
   final int? statusCode;
@@ -33,7 +40,19 @@ class ApiException implements Exception {
   final Map<String, List<String>> fieldErrors;
   final String? certificateSha256;
 
+  /// The answer carries a mark of Paperless itself. Without it a proxy in front may have answered: nothing may be deleted
+  /// because of such an answer.
+  final bool fromPaperless;
+
   bool get isOfflineError => kind == ApiErrorKind.network;
+
+  /// Paperless itself could not be asked: no connection or a server error. Without a mark of Paperless, a 404 comes from
+  /// a proxy whose server is down and a 400 from a server that does not accept its own host name (PAPERLESS_URL,
+  /// PAPERLESS_ALLOWED_HOSTS).
+  bool get isUnavailable =>
+      isOfflineError ||
+      kind == ApiErrorKind.server ||
+      !fromPaperless && (kind == ApiErrorKind.notFound || kind == ApiErrorKind.validation);
 
   /// First field error or the detail message, for snackbars.
   String? get firstMessage {
@@ -75,6 +94,8 @@ class ApiException implements Exception {
       }
     }
     if (error is SocketException) return ApiException(ApiErrorKind.network, message: error.message);
+    // Thrown while a streamed body is read.
+    if (error is HttpException) return ApiException(ApiErrorKind.network, message: error.message);
     if (error is HandshakeException) {
       return ApiException(ApiErrorKind.untrustedCertificate, certificateSha256: certificateSha256);
     }
@@ -120,6 +141,12 @@ class ApiException implements Exception {
       final int s when s >= 500 => ApiErrorKind.server,
       _ => ApiErrorKind.unknown,
     };
-    return ApiException(kind, statusCode: status, message: detail, fieldErrors: fields);
+    return ApiException(
+      kind,
+      statusCode: status,
+      message: detail,
+      fieldErrors: fields,
+      fromPaperless: (data is Map && data['detail'] is String) || r?.headers.value('x-api-version') != null,
+    );
   }
 }

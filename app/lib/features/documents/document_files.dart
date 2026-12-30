@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
@@ -11,93 +13,59 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/accounts/session.dart';
 import '../../core/api/models.dart';
 import '../../core/api/paperless_client.dart';
-import '../../core/storage/cache_db.dart';
+import '../../core/storage/local_storage.dart';
+import '../sync/offline_storage.dart';
 
 /// Capture the account and client together, before any file or network awaits.
 class DocumentFiles {
   DocumentFiles(WidgetRef ref)
     : client = ref.read(clientProvider),
       account = ref.read(activeAccountProvider).id,
-      db = ref.read(cacheDbProvider);
+      store = ref.read(documentStoreProvider),
+      limit = ref.read(documentCacheLimitProvider);
   final PaperlessClient client;
   final String account;
-  final CacheDb db;
+  final DocumentStore store;
+  final int limit;
 
-  final _temporary = <Directory>{};
-
-  /// Only directories created for this operation are disposable. Offline copies
-  /// are owned by the sync service and may still be in use after the viewer closes.
-  Future<void> release() async {
-    final dirs = _temporary.toList();
-    _temporary.clear();
-    for (final dir in dirs) {
-      try {
-        await dir.delete(recursive: true);
-      } on FileSystemException {
-        // The platform may already have evicted this cache entry.
-      }
-    }
-  }
-
-  Future<File?> offline(int id) async {
-    final copy = await db.offline(account, id);
-    if (copy == null) return null;
-    final file = File(copy.path);
-    return await file.exists() && await file.length() > 0 ? file : null;
-  }
-
-  Future<File> file(
+  /// The file content, from the stored copy if there is a current one. Kept in memory: no readable copy is written.
+  /// [fresh] replaces a stored copy that turned out to be unusable.
+  Future<Uint8List> bytes(
     Document doc, {
     bool original = false,
+    bool fresh = false,
     ProgressCallback? progress,
     CancelToken? token,
-    bool forPreview = false,
-    bool includeId = false,
-  }) async {
-    final local = original && doc.hasArchive ? null : await offline(doc.id);
-    if (local != null && forPreview) return local;
-    final dir = await (await getApplicationCacheDirectory()).createTemp('paperdeck-');
-    _temporary.add(dir);
-    final target = File(p.join(dir.path, 'download'));
-    String? name;
-    if (local != null) {
-      await local.copy(target.path);
-    } else {
-      name = await client.downloadDocument(
-        doc.id,
-        target.path,
-        original: original,
-        onProgress: progress,
-        cancelToken: token,
-      );
-    }
-    name ??= original ? doc.originalFileName : doc.archivedFileName ?? doc.originalFileName;
+  }) => original && doc.hasArchive
+      ? client.documentBytes(doc.id, original: true, onProgress: progress, cancelToken: token)
+      : store.open(client, account, doc, limit: limit, fresh: fresh, onProgress: progress, token: token);
+
+  static String fileName(Document doc, {required bool original}) {
+    final name = original ? doc.originalFileName : doc.archivedFileName ?? doc.originalFileName;
     final safe = p.basename(name ?? '').replaceAll(RegExp(r'[\x00-\x1f\\/:*?"<>|]'), '_').trim();
     final pdf = original ? doc.mimeType == 'application/pdf' : doc.isPdf;
     final fallback = '${doc.id}.${pdf ? 'pdf' : 'bin'}';
-    final filename = safe.isEmpty || safe == '.' || safe == '..' ? fallback : safe;
-    // share_plus copies all attachments into one folder on Android.
-    return target.rename(p.join(dir.path, includeId ? '${doc.id}-$filename' : filename));
+    return safe.isEmpty || safe == '.' || safe == '..' ? fallback : safe;
   }
 
   Future<void> save(Document doc, {required bool original}) async {
-    try {
-      final output = await file(doc, original: original);
-      await FilePicker.saveFile(
-        fileName: p.basename(output.path),
-        bytes: await output.readAsBytes(),
-        mimeType: original ? doc.mimeType ?? 'application/octet-stream' : 'application/pdf',
-      );
-    } finally {
-      await release();
-    }
+    await FilePicker.saveFile(
+      fileName: fileName(doc, original: original),
+      bytes: await bytes(doc, original: original),
+      mimeType: original ? doc.mimeType ?? 'application/octet-stream' : 'application/pdf',
+    );
   }
 
+  /// Other apps need readable files: they are written to the app's private cache and removed afterwards.
   Future<void> share(BuildContext context, List<Document> docs, {required bool original}) async {
+    final dir = await (await getApplicationCacheDirectory()).createTemp('paperdeck-');
     try {
       final files = <XFile>[];
       for (final doc in docs) {
-        final output = await file(doc, original: original, includeId: docs.length > 1);
+        // share_plus copies all attachments into one folder on Android.
+        final name = '${docs.length > 1 ? '${doc.id}-' : ''}${fileName(doc, original: original)}';
+        final output = File(p.join(dir.path, name));
+        await output.writeAsBytes(await bytes(doc, original: original));
         if (!context.mounted) return;
         files.add(XFile(output.path, mimeType: original ? doc.mimeType : 'application/pdf'));
       }
@@ -107,7 +75,8 @@ class DocumentFiles {
         ShareParams(files: files, sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size),
       );
     } finally {
-      await release();
+      await dir.delete(recursive: true);
+      sweepSharedFilesLater().ignore();
     }
   }
 }

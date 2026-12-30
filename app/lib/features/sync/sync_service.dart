@@ -1,11 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 
 import '../../core/accounts/session.dart';
 import '../../core/api/api_exception.dart';
@@ -14,10 +12,13 @@ import '../../core/api/models.dart';
 import '../../core/api/paperless_client.dart';
 import '../../core/data/repository.dart';
 import '../../core/storage/app_settings.dart';
-import '../../core/storage/cache_db.dart';
 import '../../core/storage/offline_ids.dart';
 import '../../core/storage/offline_views.dart';
+import '../documents/document_results.dart';
+import '../inbox/inbox_providers.dart';
+import 'index_sync.dart';
 import 'offline_storage.dart';
+import 'preloader.dart';
 
 final wifiProvider = Provider<Future<bool> Function()>(
   (ref) =>
@@ -59,6 +60,7 @@ class SyncService extends Notifier<SyncProgress> {
       if (run.mounted) {
         state = const SyncProgress(SyncPhase.idle);
         ref.invalidate(storageUsageProvider);
+        ref.invalidate(cacheUsageProvider);
         ref.invalidate(offlineIdsProvider);
       }
     }
@@ -79,14 +81,28 @@ class SyncService extends Notifier<SyncProgress> {
     try {
       await db.log(id, 'info', 'running');
       if (!run.mounted) return;
-      invalidateMetadata(ref.invalidate);
       await Future.wait([
-        _check(ref.read(statisticsProvider.future)),
-        _check(ref.read(savedViewsProvider.future), optional: true),
-        _check(ref.read(customFieldsProvider.future), optional: true),
-        for (final kind in LabelKind.values) _check(ref.read(labelsProvider(kind).future), optional: true),
+        _check(statisticsProvider),
+        _check(savedViewsProvider, optional: true),
+        _check(customFieldsProvider, optional: true),
+        for (final kind in LabelKind.values) _check(labelsProvider(kind), optional: true),
       ]);
       if (!run.mounted) return;
+      final goneBefore = ref.read(goneDocumentsProvider);
+      final store = ref.read(documentStoreProvider);
+      final changes = await syncIndex(session.client!, id, store, token);
+      if (!run.mounted) return;
+      // Deleted from here after the server had listed them.
+      final deleted = ref.read(goneDocumentsProvider).difference(goneBefore);
+      await store.purge(id, deleted);
+      if (!run.mounted) return;
+      ref.read(goneDocumentsProvider.notifier)
+        ..remove(changes.current.difference(deleted))
+        ..add(changes.gone);
+      if (changes.changed.isNotEmpty || changes.gone.isNotEmpty) {
+        ref.invalidate(documentsPageProvider);
+        ref.invalidate(inboxProvider);
+      }
       final settings = ref.read(appSettingsProvider);
       if (settings.offlineEnabled) {
         // Stop an in-flight transfer if a device roams from Wi-Fi to cellular.
@@ -101,7 +117,7 @@ class SyncService extends Notifier<SyncProgress> {
             connected = wifi;
           }, onError: token.cancel);
         }
-        phase = await _syncFiles(session.client!, id, db, token, repair);
+        phase = await _syncFiles(session.client!, id, token, repair);
       }
     } catch (e) {
       phase = SyncPhase.failed;
@@ -123,6 +139,7 @@ class SyncService extends Notifier<SyncProgress> {
         if (run.mounted) {
           unregister();
           state = SyncProgress(phase, checked: state.checked, total: state.total, error: error);
+          if (error == null && ref.read(appSettingsProvider).preload) unawaited(ref.read(preloaderProvider).start());
           ref.invalidate(storageUsageProvider);
           ref.invalidate(offlineIdsProvider);
         }
@@ -130,68 +147,56 @@ class SyncService extends Notifier<SyncProgress> {
     }
   }
 
-  Future<void> _check(Future<Cached<Object?>> future, {bool optional = false}) async {
+  /// Refreshes a provider unless it is just asking the server anyway, and fails when the server gave no answer.
+  Future<void> _check<T>(FutureProvider<Cached<T>> provider, {bool optional = false}) async {
+    if (ref.read(provider.exists) && ref.read(provider).value?.refresh == null) ref.invalidate(provider);
     try {
-      final result = await future;
+      final result = await settled(() => ref.read(provider.future));
       if (result.fromCache) throw result.error ?? ApiException(ApiErrorKind.network);
     } on ApiException catch (e) {
       if (!optional || e.kind != ApiErrorKind.forbidden) rethrow;
     }
   }
 
-  Future<SyncPhase> _syncFiles(PaperlessClient client, String id, CacheDb db, CancelToken token, bool repair) async {
-    final root = await ref.read(offlineRootProvider)();
-    final dir = offlineDirectory(root, id);
-    final existing = {for (final item in await db.offlineDocs(id)) item.docId: item};
-    if (token.isCancelled) return SyncPhase.idle;
+  /// Downloads what is to be kept offline and removes copies no offline view asks for any more. Works from the local
+  /// index, which was brought up to date just before.
+  Future<SyncPhase> _syncFiles(PaperlessClient client, String id, CancelToken token, bool repair) async {
+    final store = ref.read(documentStoreProvider);
+    final db = store.db;
+    final kept = {for (final item in await db.offlineDocs(id, cached: false)) item.docId};
     final viewIds = ref.read(offlineViewsProvider);
-    if (!repair && !ref.read(appSettingsProvider).offlineAutoDownload && existing.isEmpty && viewIds.isEmpty) {
+    if (!repair && !ref.read(appSettingsProvider).offlineAutoDownload && kept.isEmpty && viewIds.isEmpty) {
       return SyncPhase.complete;
     }
     // null = the offline views could not be resolved: keep their copies as they are and fetch nothing new for them.
     final inViews = await _viewDocuments(client, viewIds, token);
-    if (token.isCancelled) return SyncPhase.idle;
-    await dir.create(recursive: true);
-    final seen = <int>{};
-    var page = 1;
-    int? expectedCount;
+    final ids = (await db.documents.versions(id)).keys.toList()..sort();
+    var checked = 0;
     var wifiRequired = false;
     Object? failure;
-    while (!token.isCancelled) {
-      final result = await client.offlineMetadata(page: page++, cancelToken: token);
-      expectedCount ??= result.count;
-      if (result.count != expectedCount || seen.length + result.results.length > expectedCount) {
-        throw ApiException(ApiErrorKind.server);
-      }
-      for (final doc in result.results) {
+    for (var i = 0; i < ids.length; i += 100) {
+      for (final doc in await db.documents.get(id, ids.skip(i).take(100))) {
         if (token.isCancelled) return SyncPhase.idle;
-        if (doc.id <= 0 || !seen.add(doc.id)) throw ApiException(ApiErrorKind.server);
-        var old = existing.remove(doc.id);
-        // The user may have removed the offline copy while this sync was running.
-        if (old != null && await db.offline(id, doc.id) == null) old = null;
-        final modified = doc.modified?.toUtc().toIso8601String();
         final settings = ref.read(appSettingsProvider);
         if (!settings.offlineEnabled) return SyncPhase.idle;
+        // Read now: the user may have kept or removed a copy while this sync was running.
+        final stored = await db.offline(id, doc.id);
+        final old = stored == null || stored.cached ? null : stored;
         final inView = inViews?.contains(doc.id) ?? old?.viaView ?? false;
-        // A copy that only came from an offline view goes once the document has left every offline view.
         if (old != null && old.viaView && !inView && !repair && !settings.offlineAutoDownload) {
-          existing[doc.id] = old;
-          state = SyncProgress(SyncPhase.running, checked: seen.length, total: result.count);
-          continue;
-        }
-        // Pinned copies stay pinned; a new copy is marked as view copy when an offline view asked for it.
-        final viaView = inView && (old == null || old.viaView);
-        if (old != null || repair || settings.offlineAutoDownload || inView) {
+          // A copy that only came from an offline view goes once the document has left every offline view.
+          await store.remove(id, doc.id);
+        } else if (old != null || repair || settings.offlineAutoDownload || inView) {
+          // Pinned copies stay pinned; a new copy is marked as view copy when an offline view asked for it.
+          final viaView = inView && (old == null || old.viaView);
           try {
-            final intact =
-                old != null &&
-                old.modified == modified &&
-                old.size > 0 &&
-                (await File(old.path).stat()).size == old.size;
+            final copy = await store.find(id, doc.id);
+            final intact = copy != null && copy.modified == doc.version;
             if (!intact && settings.offlineWifiOnly && !(await ref.read(wifiProvider)())) {
               wifiRequired = true;
             } else {
-              if (!intact) await _download(client, doc, old, dir, db, id, modified, token, viaView: viaView);
+              final keeping = intact && (!copy.cached || await db.keepOffline(id, doc.id, viaView: viaView));
+              if (!keeping && await store.download(client, id, doc, viaView: viaView, token: token) == null) continue;
               if (token.isCancelled) return SyncPhase.idle;
               await db.put(id, offlineKey(doc.id), doc.toJson()..remove('content'));
             }
@@ -200,21 +205,9 @@ class SyncService extends Notifier<SyncProgress> {
             failure ??= e;
           }
         }
-        if (!token.isCancelled) state = SyncProgress(SyncPhase.running, checked: seen.length, total: result.count);
+        checked++;
+        if (!token.isCancelled) state = SyncProgress(SyncPhase.running, checked: checked, total: ids.length);
       }
-      if (!result.hasMore) {
-        // Never prune against a partial or changing server listing.
-        if (seen.length != result.count) throw ApiException(ApiErrorKind.server);
-        break;
-      }
-      if (result.results.isEmpty) throw ApiException(ApiErrorKind.server);
-    }
-    if (token.isCancelled || !ref.read(appSettingsProvider).offlineEnabled) return SyncPhase.idle;
-    for (final old in existing.values) {
-      if (token.isCancelled) return SyncPhase.idle;
-      await _removeFile(dir, old.path);
-      await db.removeOffline(id, old.docId);
-      await db.raw.delete('kv_cache', where: 'account_id = ? AND key = ?', whereArgs: [id, offlineKey(old.docId)]);
     }
     if (failure != null) throw failure;
     return wifiRequired ? SyncPhase.wifiRequired : SyncPhase.complete;
@@ -250,10 +243,13 @@ class SyncService extends Notifier<SyncProgress> {
     if (!ref.read(appSettingsProvider).offlineEnabled) {
       await ref.read(appSettingsProvider.notifier).update((s) => s.copyWith(offlineEnabled: true));
     }
-    final dir = offlineDirectory(await ref.read(offlineRootProvider)(), id);
-    await dir.create(recursive: true);
-    final modified = doc.modified?.toUtc().toIso8601String();
-    await _download(client, doc, await db.offline(id, doc.id), dir, db, id, modified, CancelToken());
+    final store = ref.read(documentStoreProvider);
+    final copy = await store.find(id, doc.id);
+    final current = copy != null && copy.modified == doc.version;
+    // Null: the document or the account was removed meanwhile.
+    if (!(current && await db.keepOffline(id, doc.id)) && await store.download(client, id, doc) == null) {
+      throw ApiException(ApiErrorKind.cancelled);
+    }
     await db.put(id, offlineKey(doc.id), doc.toJson()..remove('content'));
     if (ref.mounted) {
       ref.invalidate(offlineIdsProvider);
@@ -264,48 +260,11 @@ class SyncService extends Notifier<SyncProgress> {
   /// Delete the offline copy of one document. With automatic downloads on, the next sync fetches it again.
   Future<void> dropOffline(int docId) async {
     final id = ref.read(activeAccountProvider).id;
-    final db = ref.read(cacheDbProvider);
-    final old = await db.offline(id, docId);
-    if (old != null) await _removeFile(offlineDirectory(await ref.read(offlineRootProvider)(), id), old.path);
-    await db.removeOffline(id, docId);
-    await db.raw.delete('kv_cache', where: 'account_id = ? AND key = ?', whereArgs: [id, offlineKey(docId)]);
+    await ref.read(documentStoreProvider).remove(id, docId);
     if (ref.mounted) {
       ref.invalidate(offlineIdsProvider);
       ref.invalidate(storageUsageProvider);
     }
-  }
-
-  Future<void> _download(
-    PaperlessClient client,
-    Document doc,
-    OfflineDoc? old,
-    Directory dir,
-    CacheDb db,
-    String id,
-    String? modified,
-    CancelToken token, {
-    bool viaView = false,
-  }) async {
-    final partial = File(p.join(dir.path, '.${doc.id}-${DateTime.now().microsecondsSinceEpoch}.part'));
-    try {
-      final name = await client.downloadDocument(doc.id, partial.path, cancelToken: token);
-      if (token.isCancelled) return;
-      final size = await partial.length();
-      if (size == 0) throw ApiException(ApiErrorKind.server);
-      final ext = p.extension(name ?? doc.archivedFileName ?? doc.originalFileName ?? '').toLowerCase();
-      final safe = RegExp(r'^\.[a-z0-9]{1,12}$').hasMatch(ext) ? ext : (doc.isPdf ? '.pdf' : '.bin');
-      final path = p.join(dir.path, '${doc.id}$safe');
-      await partial.rename(path);
-      await db.putOffline(id, doc.id, path, size, modified, viaView: viaView);
-      if (old != null && old.path != path) await _removeFile(dir, old.path);
-    } finally {
-      if (await partial.exists()) await partial.delete();
-    }
-  }
-
-  Future<void> _removeFile(Directory dir, String path) async {
-    final file = File(path);
-    if (p.equals(p.dirname(path), dir.path) && await file.exists()) await file.delete();
   }
 }
 
@@ -322,13 +281,32 @@ class SyncScheduler extends ConsumerStatefulWidget {
 class _SyncSchedulerState extends ConsumerState<SyncScheduler> {
   late final AppLifecycleListener _lifecycle;
   Timer? _timer;
+  Timer? _tidying;
   String? _started;
 
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onResume: _schedule, onInactive: _stop);
+    _lifecycle = AppLifecycleListener(
+      onResume: _schedule,
+      onInactive: _stop,
+      onHide: () => unawaited(ref.read(preloaderProvider).stop()),
+      onShow: () => unawaited(ref.read(preloaderProvider).start()),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) => _schedule());
+    // Not while the first screens read their data.
+    _tidying = Timer(const Duration(seconds: 15), _tidy);
+  }
+
+  /// Clears away what an ended process or a removed account left behind.
+  Future<void> _tidy() async {
+    try {
+      final store = ref.read(documentStoreProvider);
+      final session = await ref.read(sessionProvider.future);
+      await store.tidy({for (final account in session.accounts) account.id});
+    } catch (_) {
+      return; // Tried again with the next start.
+    }
   }
 
   void _stop() => _timer?.cancel();
@@ -355,6 +333,8 @@ class _SyncSchedulerState extends ConsumerState<SyncScheduler> {
   @override
   Widget build(BuildContext context) {
     ref.listen(appSettingsProvider.select((s) => s.syncIntervalMinutes), (_, _) => _schedule());
+    // Keeps it listening to settings, account and connection.
+    ref.listen(preloaderProvider, (_, _) {});
     ref.listen(
       sessionProvider.select((s) => s.value?.active?.id),
       (_, _) => WidgetsBinding.instance.addPostFrameCallback((_) => _schedule()),
@@ -365,6 +345,7 @@ class _SyncSchedulerState extends ConsumerState<SyncScheduler> {
   @override
   void dispose() {
     _stop();
+    _tidying?.cancel();
     _lifecycle.dispose();
     super.dispose();
   }

@@ -1,17 +1,14 @@
+import 'package:cunning_document_scanner/cunning_document_scanner.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sqflite/sqflite.dart';
 
-import 'app/app.dart';
+import 'app/app_root.dart';
+import 'core/accounts/account_store.dart';
+import 'core/storage/cache_cipher.dart';
+import 'core/storage/local_storage.dart';
 import 'features/push/push_bootstrap.dart';
 import 'features/security/app_lock.dart';
-import 'core/accounts/session.dart';
-import 'core/data/retry_policy.dart';
-import 'core/storage/app_settings.dart';
-import 'core/storage/cache_db.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,17 +17,11 @@ Future<void> main(List<String> args) async {
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   final prefs = await SharedPreferences.getInstance();
   await applyLockDefault(prefs);
-  final db = await CacheDb.open(
-    p.join(await getDatabasesPath(), 'paperdeck_cache.db'),
-  );
-  runApp(
-    ProviderScope(
-      retry: paperdeckRetry,
-      overrides: [
-        sharedPreferencesProvider.overrideWithValue(prefs),
-        cacheDbProvider.overrideWithValue(db),
-      ],
-      child: const PaperdeckApp(),
-    ),
-  );
+  final storage = LocalStorage(preferences: prefs, keys: CacheKeyStore(PlatformSecureKeyValue()));
+  final opening = storage.open();
+  // Usually open within a moment: keep the splash screen until then instead of flashing a spinner.
+  await Future.any<void>([opening.then((_) {}, onError: (Object _) {}), Future.delayed(const Duration(seconds: 1))]);
+  // Scans a cut-off process left behind are readable.
+  CunningDocumentScanner.cleanCache().ignore();
+  runApp(AppRoot(preferences: prefs, opening: opening, open: storage.open));
 }

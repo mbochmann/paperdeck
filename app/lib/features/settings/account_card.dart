@@ -9,6 +9,7 @@ import '../../core/api/server_account.dart';
 import '../../core/widgets/common.dart';
 import '../onboarding/login_screen.dart';
 import '../sync/offline_storage.dart';
+import '../sync/preloader.dart';
 import '../sync/sync_service.dart';
 import '../upload/tasks_screen.dart';
 import 'settings_rows.dart';
@@ -32,13 +33,15 @@ Future<void> logout(BuildContext context, WidgetRef ref, ServerAccount account) 
       return;
     }
     final session = ref.read(sessionProvider.notifier);
-    final root = ref.read(offlineRootProvider);
+    final store = ref.read(documentStoreProvider);
+    final preloader = ref.read(preloaderProvider);
     // Stop downloads before deleting files and prevent a timer from starting
     // another sync. Session.logout clears the database and credentials.
     ref.invalidate(syncServiceProvider);
     await ref.read(syncServiceProvider.notifier).maintain(() async {
       try {
-        await clearLocalFiles(await root(), account.id);
+        await preloader.stop();
+        await store.clearFiles(account.id);
       } finally {
         await session.logout(accountId: account.id);
       }

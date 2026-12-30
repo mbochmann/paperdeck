@@ -16,8 +16,20 @@ import '../updates/update_banner.dart';
 /// Saved-view counts are fetched per view with the same filter the document list uses.
 final savedViewCountProvider = FutureProvider.family<int, int>((ref, viewId) async {
   final views = await ref.watch(savedViewsProvider.future);
+  final client = ref.watch(clientProvider);
   final view = views.data.firstWhere((v) => v.id == viewId);
-  return ref.watch(clientProvider).countDocuments(DocumentQuery.fromSavedView(view));
+  final count = await cachedFetch<int>(
+    ref,
+    key: 'view.$viewId.count',
+    fetch: () async {
+      // Stored views are about to be replaced; this provider then starts again with the current ones.
+      await views.refresh;
+      return client.countDocuments(DocumentQuery.fromSavedView(view));
+    },
+    encode: (count) => count,
+    decode: (count) => count! as int,
+  );
+  return count.data;
 });
 
 class DashboardScreen extends ConsumerWidget {

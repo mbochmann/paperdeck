@@ -44,7 +44,7 @@ class DocumentCard extends ConsumerWidget {
     final correspondent = document.correspondent == null ? null : lookup.correspondents[document.correspondent];
     final type = document.documentType == null ? null : lookup.documentTypes[document.documentType];
     final tags = document.tags.map((id) => lookup.tags[id]).whereType<Label>().toList();
-    final version = document.modified?.toIso8601String() ?? '';
+    final version = document.version ?? '';
     final bg = selected ? context.colors.secondaryContainer : null;
     final offline = ref.watch(offlineIdsProvider).value?.contains(document.id) ?? false;
 

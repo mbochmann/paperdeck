@@ -108,6 +108,7 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
       if (!mounted || ref.read(clientProvider) != client) return;
       await client.bulkEdit(docs.map((d) => d.id).toList(), method, params);
       if (!mounted) return;
+      if (method == 'delete') forgetDocuments(ref, docs.map((d) => d.id));
       selected.clear();
       invalidateDocuments(ref);
       showSnack(context, l.docsQueued);
@@ -409,7 +410,7 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
                 if (selected.isNotEmpty) {
                   toggle(doc);
                 } else {
-                  context.push(Routes.document(doc.id), extra: doc.modified?.toIso8601String() ?? '');
+                  context.push(Routes.document(doc.id), extra: doc.version ?? '');
                 }
               },
             ),

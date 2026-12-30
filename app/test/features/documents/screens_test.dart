@@ -16,6 +16,7 @@ import 'package:paperdeck/features/sync/offline_storage.dart';
 import 'package:paperdeck/core/widgets/common.dart';
 import 'package:paperdeck/features/documents/document_detail_screen.dart';
 import 'package:paperdeck/features/documents/document_files.dart';
+import 'package:paperdeck/features/documents/document_results.dart';
 import 'package:paperdeck/features/documents/documents_screen.dart';
 import 'package:paperdeck/features/documents/edit_document_screen.dart';
 import 'package:paperdeck/features/search/search_screen.dart';
@@ -63,7 +64,7 @@ void main() {
   setUp(() async {
     // The shell's SyncScheduler would start a background sync against the fake server; these tests cover the
     // documents feature only.
-    SharedPreferences.setMockInitialValues({'autoSyncOnStart': false});
+    SharedPreferences.setMockInitialValues({'autoSyncOnStart': false, 'documentCacheMb': 0});
     prefs = await SharedPreferences.getInstance();
     db = await CacheDb.open(inMemoryDatabasePath, factory: databaseFactoryFfiNoIsolate);
     offlineRoot = Directory.systemTemp.createTempSync('paperdeck-offline');
@@ -187,6 +188,68 @@ void main() {
     expect((cached!.value as Map)['results'], hasLength(25));
   });
 
+  testWidgets('a background refresh keeps the scroll position and only takes away what is gone', (t) async {
+    var rows = List.generate(25, (i) => {'id': 100 - i, 'title': 'Row ${100 - i}'});
+    adapter.on(
+      'GET',
+      path,
+      (r) => FakeResponse(200, json: {'results': r.query['page'] == '1' ? rows : <Object>[], 'count': 25}),
+    );
+    await show(t, const DocumentsScreen());
+    final list = find.byType(CustomScrollView);
+    await t.drag(list, const Offset(0, -900));
+    await t.pumpAndSettle();
+    final scrollable = t.state<ScrollableState>(find.descendant(of: list, matching: find.byType(Scrollable)).first);
+    final offset = scrollable.position.pixels;
+    expect(offset, greaterThan(500));
+    final title = t.widgetList<Text>(find.textContaining('Row ')).map((w) => w.data!).elementAt(1);
+    final id = int.parse(title.substring(4));
+    final before = t.getTopLeft(find.text(title)).dy;
+
+    rows = [
+      {'id': 101, 'title': 'Brand new'},
+      for (final row in rows)
+        if (row['id'] == id) {'id': id, 'title': 'Renamed'} else if (row['id'] != id - 1) row,
+    ];
+    container.invalidate(documentsPageProvider);
+    await t.pumpAndSettle();
+    expect(scrollable.position.pixels, offset);
+    expect(t.getTopLeft(find.text('Renamed')).dy, before);
+    expect(find.text('Row ${id - 1}'), findsNothing);
+
+    await t.fling(list, const Offset(0, 5000), 9000);
+    await t.pumpAndSettle();
+    expect(find.text('Brand new'), findsOneWidget);
+  });
+
+  testWidgets('searches the local index without a connection and says what is missing', (t) async {
+    await db.documents.put('a', const [
+      Document(id: 1, title: 'Invoice', tags: [7]),
+      Document(id: 2, title: 'Contract', archiveSerialNumber: 42),
+    ]);
+    await db.put('a', 'index.synced', true);
+    await db.put('a', 'labels.tags', [
+      {'id': 7, 'name': 'Finance'},
+    ]);
+    await db.put('b', 'index.synced', true);
+    adapter.on('GET', path, (_) => throw const SocketException('offline'));
+    await show(t, const SearchScreen());
+    for (final (text, title) in [('finance', 'Invoice'), ('42', 'Contract')]) {
+      await t.enterText(find.byType(EditableText), text);
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pumpAndSettle();
+      expect(find.text(title), findsOneWidget, reason: text);
+      expect(find.byType(OfflineBanner), findsOneWidget);
+      expect(find.textContaining('can only be searched on the server'), findsOneWidget);
+    }
+    await container.read(sessionProvider.notifier).switchTo('b');
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(EditableText), '42');
+    await t.pump(const Duration(milliseconds: 400));
+    await t.pumpAndSettle();
+    expect(find.text('Contract'), findsNothing);
+  });
+
   testWidgets('network failure shows cached data but forbidden errors do not', (t) async {
     await db.put('a', 'docs.${DocumentQuery.empty.cacheKey}', {
       'results': [item],
@@ -282,7 +345,7 @@ void main() {
     expect(requests().last.query['text'], 'Bill');
     await t.tap(find.text('Billing'));
     await t.pumpAndSettle();
-    expect(prefs.getStringList('docs.recent.a'), ['Billing']);
+    expect((await db.get('a', 'search.recent'))!.value, ['Billing']);
     await t.tap(find.text('Title & content only'));
     await t.pumpAndSettle();
     expect(requests().last.query['title_content'], 'Billing');
@@ -290,7 +353,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('Clear recent searches'));
     await t.pumpAndSettle();
-    expect(prefs.containsKey('docs.recent.a'), isFalse);
+    expect(await db.get('a', 'search.recent'), isNull);
   });
 
   testWidgets('deep link switches accounts before any document request', (t) async {
@@ -322,12 +385,10 @@ void main() {
     try {
       final local = File('${dir.path}/offline.pdf')..writeAsStringSync('%PDF-');
       await db.putOffline('b', 1, local.path, 5, null);
-      expect(await files.offline(1), isNull);
       await db.putOffline('a', 1, local.path, 5, null);
       const doc = Document(id: 1, title: 'Invoice', archivedFileName: 'doc.pdf');
-      final preview = await t.runAsync(() => files.file(doc, forPreview: true));
-      expect(preview?.path, local.path);
-      await files.release();
+      final preview = await t.runAsync(() => files.bytes(doc));
+      expect(utf8.decode(preview!), '%PDF-');
       expect(local.existsSync(), isTrue);
       expect(adapter.requests, isEmpty);
     } finally {
@@ -381,7 +442,7 @@ void main() {
   });
 
   testWidgets('a switch never repeats the previous account search on the next server', (t) async {
-    await prefs.setStringList('docs.recent.b', ['Second account']);
+    await db.put('b', searchHistoryKey, ['Second account']);
     await show(t, const SearchScreen());
     await t.enterText(find.byType(EditableText), 'Private');
     await t.pump(const Duration(milliseconds: 400));

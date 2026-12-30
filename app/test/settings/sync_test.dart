@@ -48,6 +48,10 @@ void main() {
   late int downloads;
 
   setUp(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => root.path,
+    );
     wifi = true;
     connection = StreamController<bool>.broadcast(sync: true);
     ids = [1, 2];
@@ -68,16 +72,26 @@ void main() {
     }
     adapter.on('GET', '/api/statistics/', (_) => FakeResponse(200, json: {'documents_total': ids.length}));
     adapter.on('GET', '/api/documents/', (r) {
+      Map<String, Object?> item(int id) => {
+        'id': id,
+        'title': 'Résumé',
+        'modified': modified,
+        'original_file_name': 'doc.jpg',
+      };
+      if (r.query['id__in'] case final String wanted) {
+        final found = [
+          for (final id in wanted.split(',').map(int.parse))
+            if (ids.contains(id)) item(id),
+        ];
+        return FakeResponse(200, json: {'count': found.length, 'results': found});
+      }
       final i = int.parse(r.query['page']) - 1;
       return FakeResponse(
         200,
         json: {
           'count': ids.length,
           if (i + 1 < ids.length) 'next': 'next',
-          'results': [
-            if (i < ids.length)
-              {'id': ids[i], 'title': 'Résumé', 'modified': modified, 'original_file_name': 'doc.jpg'},
-          ],
+          'results': [if (i < ids.length) item(ids[i])],
         },
       );
     });
@@ -94,7 +108,7 @@ void main() {
       });
     }
     final client = PaperlessClient(baseUrl: '', token: '', dio: fakeDio(adapter));
-    SharedPreferences.setMockInitialValues({'offlineEnabled': true, 'offlineAutoDownload': true});
+    SharedPreferences.setMockInitialValues({'offlineEnabled': true, 'offlineAutoDownload': true, 'preload': false});
     final prefs = await SharedPreferences.getInstance();
     container = ProviderContainer(
       overrides: [
@@ -355,7 +369,7 @@ void main() {
       'created_at': 1,
       'state': 'queued',
     });
-    await clearLocalData(db, root, 'a');
+    await clearLocalData(DocumentStore(db, () async => root), 'a');
     expect((await db.raw.query('upload_queue')).single['id'], 'pending');
     expect(await db.logs('a'), isEmpty);
     expect(await ThumbnailCache.sizeBytes(), 1);

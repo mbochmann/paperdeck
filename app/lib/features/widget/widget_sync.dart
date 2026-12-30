@@ -24,13 +24,14 @@ String widgetAccountLabel(ServerAccount account) {
 /// user allows them; a failure only means "no titles", the counts still update.
 final widgetInboxProvider = FutureProvider<List<WidgetDocument>>((ref) async {
   if (!ref.watch(appSettingsProvider.select((s) => s.widgetShowTitles))) return const [];
-  await ref.watch(statisticsProvider.future);
+  final statistics = await ref.watch(statisticsProvider.future);
   final client = ref.watch(clientProvider);
   try {
     final cached = await cachedFetch<List<WidgetDocument>>(
       ref,
       key: 'widget.inbox',
       fetch: () async {
+        await statistics.refresh;
         final page = await client.documents(inboxQuery, pageSize: widgetMaxDocuments, summaryOnly: true);
         return [for (final d in page.results) WidgetDocument(d.id, d.title)];
       },
@@ -60,6 +61,9 @@ final widgetSnapshotProvider = Provider<WidgetSnapshot?>((ref) {
   final stats = ref.watch(statisticsProvider);
   final titles = showTitles ? ref.watch(widgetInboxProvider) : const AsyncData(<WidgetDocument>[]);
   if (stats.isLoading || titles.isLoading) return null;
+  if (stats.error case ApiException(kind: ApiErrorKind.unauthorized || ApiErrorKind.forbidden)) {
+    return WidgetSnapshot.signedOut(language: language);
+  }
   final loaded = stats.value;
   if (loaded == null) return null;
   return WidgetSnapshot.signedIn(

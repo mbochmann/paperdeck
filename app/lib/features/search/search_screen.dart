@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/router.dart';
 import '../../core/accounts/session.dart';
 import '../../core/api/document_query.dart';
-import '../../core/storage/app_settings.dart';
+import '../../core/storage/cache_db.dart';
 import '../../core/widgets/common.dart';
 import '../documents/document_results.dart';
 
@@ -26,12 +26,25 @@ class SearchScreen extends ConsumerStatefulWidget {
 class _SearchScreenState extends ConsumerState<SearchScreen> {
   late final input = TextEditingController(text: widget.initialQuery);
   late String term = input.text.trim();
-  String get historyKey => 'docs.recent.${ref.read(activeAccountProvider).id}';
-  late final prefs = ref.read(sharedPreferencesProvider);
-  late List<String> history = prefs.getStringList(historyKey) ?? [];
+  late final db = ref.read(cacheDbProvider);
+  List<String> history = [];
   bool simple = false;
   bool typing = false;
   Timer? timer;
+  @override
+  void initState() {
+    super.initState();
+    loadHistory();
+  }
+
+  /// Search terms can be as private as documents: they live in the local database, not in the preferences.
+  Future<void> loadHistory() async {
+    final account = ref.read(activeAccountProvider).id;
+    final row = await db.get(account, searchHistoryKey);
+    if (!mounted || ref.read(activeAccountProvider).id != account) return;
+    setState(() => history = [...?(row?.value as List?)?.cast<String>()]);
+  }
+
   @override
   void dispose() {
     timer?.cancel();
@@ -42,7 +55,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   void remember(String value) {
     if (value.isEmpty) return;
     history = [value, ...history.where((s) => s != value).take(19)];
-    prefs.setStringList(historyKey, history);
+    unawaited(db.put(ref.read(activeAccountProvider).id, searchHistoryKey, history));
   }
 
   void submit(String value) {
@@ -82,7 +95,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       input.clear();
       term = '';
       typing = false;
-      history = prefs.getStringList(historyKey) ?? [];
+      history = [];
+      loadHistory();
     });
     final choices = typing && !simple && term.isNotEmpty
         ? ref.watch(_suggestions((account, term.split(RegExp(r'\s+')).last))).value ?? <String>[]
@@ -144,7 +158,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       ),
                       onTap: (doc) {
                         remember(term);
-                        context.push(Routes.document(doc.id), extra: doc.modified?.toIso8601String() ?? '');
+                        context.push(Routes.document(doc.id), extra: doc.version ?? '');
                       },
                     )
                   : history.isEmpty
@@ -160,7 +174,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             icon: const Icon(Icons.delete_sweep_outlined),
                             onPressed: () {
                               setState(() => history = []);
-                              prefs.remove(historyKey);
+                              unawaited(db.delete(account, searchHistoryKey));
                             },
                           ),
                         ),

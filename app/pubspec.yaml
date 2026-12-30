@@ -69,6 +69,9 @@ dependencies:
   home_widget: ^0.11.0
   barcode: ^2.2.9
   timezone: ^0.11.2
+  # Encrypted cache: SQLite3MultipleCiphers for the database (see `hooks` below), libsodium for the files.
+  sqflite_common_ffi: ^2.4.8
+  sodium: ^4.1.5
 
 dev_dependencies:
   flutter_test:
@@ -81,7 +84,12 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
   mocktail: ^1.0.5
-  sqflite_common_ffi: ^2.4.8
+
+# SQLite with encryption support instead of the plain build.
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlite3mc
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

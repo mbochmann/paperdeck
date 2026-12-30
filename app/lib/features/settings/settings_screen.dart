@@ -4,16 +4,22 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../app/app_root.dart';
 import '../../core/accounts/session.dart';
 import '../../core/api/document_query.dart';
 import '../../core/api/server_account.dart';
 import '../../core/data/document_filter.dart';
+import '../../core/distribution.dart';
 import '../../core/storage/app_settings.dart';
+import '../../core/storage/local_storage.dart';
 import '../../core/storage/scan_mode.dart';
 import '../../core/widgets/common.dart';
 import '../donate/donate.dart';
 import '../push/push_settings_card.dart';
 import '../security/app_lock.dart';
+import '../sync/preloader.dart';
+import '../sync/sync_service.dart';
+import '../upload/upload_controller.dart';
 import '../updates/update_settings_rows.dart';
 import '../whatsnew/whats_new.dart';
 import 'account_card.dart';
@@ -205,6 +211,7 @@ class SettingsScreen extends ConsumerWidget {
                     title: l.settingsSecurity,
                     summary: l.settingsSecurityHint,
                     children: separated([
+                      const _EncryptionToggle(),
                       toggle(Icons.fingerprint, l.settingsBiometric, s.biometricLock, (v) async {
                         final verified = await authenticateDevice(context);
                         if (!context.mounted) return;
@@ -252,6 +259,35 @@ class SettingsScreen extends ConsumerWidget {
   }
 }
 
+class _EncryptionToggle extends ConsumerWidget {
+  const _EncryptionToggle();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = context.l10n;
+    final prefs = ref.watch(sharedPreferencesProvider);
+    return toggle(
+      Icons.enhanced_encryption_outlined,
+      l.settingsEncryption,
+      LocalStorage.encrypted(prefs),
+      ref.watch(syncServiceProvider.select((s) => s.busy))
+          ? null
+          : (v) => runAction(context, () async {
+              // A running upload lives in memory only and would be cut off.
+              if (ref.read(uploadControllerProvider.exists) &&
+                  ref.read(uploadControllerProvider).any((upload) => upload.active)) {
+                return showSnack(context, l.settingsStorageBusy);
+              }
+              await ref.read(preloaderProvider).stop();
+              final reopen = ref.read(reopenStorageProvider);
+              await LocalStorage.change(prefs, encrypt: v);
+              await reopen();
+            }),
+      hint: l.settingsEncryptionHint,
+    );
+  }
+}
+
 final _package = FutureProvider((ref) => PackageInfo.fromPlatform());
 
 class _About extends ConsumerWidget {
@@ -267,7 +303,7 @@ class _About extends ConsumerWidget {
       loading: () => l.loading,
       error: (_, _) => l.unknownValue,
     );
-    final github = Uri.parse('https://github.com/daschmidt1994/paperdeck');
+    final github = sourceRepository(ref.watch(distributionProvider));
     return Column(
       children: separated([
         setting(

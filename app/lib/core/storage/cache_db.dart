@@ -3,31 +3,53 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'cache_cipher.dart';
+import 'document_index.dart';
+import 'encrypted_database.dart';
+import 'file_vault.dart';
 
 /// Local SQLite database: JSON response cache (offline browsing), offline document index and the upload queue.
 /// All rows are scoped by account id so several Paperless instances never mix.
+/// Recent search terms of an account.
+const searchHistoryKey = 'search.recent';
+
 class CacheDb {
-  CacheDb._(this._db);
+  CacheDb._(this._db, this.files);
 
   final Database _db;
   Database get raw => _db;
 
-  static const _version = 3;
+  /// The files that belong to this database, with the same encryption.
+  final FileVault files;
 
-  static Future<CacheDb> open(String path, {DatabaseFactory? factory}) async {
-    final f = factory ?? databaseFactory;
+  /// Local copy of the document metadata.
+  late final documents = DocumentIndex(_db);
+
+  static const _version = 4;
+
+  /// With a [cipher] the database and its [files] are encrypted.
+  static Future<CacheDb> open(String path, {DatabaseFactory? factory, CacheCipher? cipher}) async {
+    final f = factory ?? databaseFactoryFfi;
     final db = await f.openDatabase(
       path,
       options: OpenDatabaseOptions(
         version: _version,
+        onConfigure: (db) => configureDatabase(db, cipher),
         onUpgrade: (db, from, _) async {
           if (from < 2) await _createReminderTables(db);
           // Copies stored before version 3 were kept by hand or by automatic downloads: they stay pinned.
           if (from < 3) await db.execute('ALTER TABLE offline_docs ADD COLUMN via_view INTEGER NOT NULL DEFAULT 0');
+          if (from < 4) {
+            await db.execute('ALTER TABLE offline_docs ADD COLUMN cached INTEGER NOT NULL DEFAULT 0');
+            await db.execute('ALTER TABLE offline_docs ADD COLUMN last_used INTEGER NOT NULL DEFAULT 0');
+            await DocumentIndex.createTable(db);
+          }
         },
         onCreate: (db, _) async {
           await _createReminderTables(db);
+          await DocumentIndex.createTable(db);
           await db.execute('''
             CREATE TABLE kv_cache(
               account_id TEXT NOT NULL,
@@ -44,6 +66,8 @@ class CacheDb {
               modified TEXT,
               downloaded_at INTEGER NOT NULL,
               via_view INTEGER NOT NULL DEFAULT 0,
+              cached INTEGER NOT NULL DEFAULT 0,
+              last_used INTEGER NOT NULL DEFAULT 0,
               PRIMARY KEY(account_id, doc_id))''');
           await db.execute('''
             CREATE TABLE upload_queue(
@@ -66,7 +90,7 @@ class CacheDb {
         },
       ),
     );
-    return CacheDb._(db);
+    return CacheDb._(db, FileVault(cipher));
   }
 
   /// Reminder rules of the hosted push mode (user data) and the fire times already planned for the relay.
@@ -167,6 +191,9 @@ class CacheDb {
     );
   }
 
+  Future<void> delete(String accountId, String key) =>
+      _db.delete('kv_cache', where: 'account_id = ? AND key = ?', whereArgs: [accountId, key]);
+
   Future<void> deletePrefix(String accountId, String prefix) =>
       _db.delete('kv_cache', where: 'account_id = ? AND key LIKE ?', whereArgs: [accountId, '$prefix%']);
 
@@ -179,6 +206,7 @@ class CacheDb {
     }
     await _db.delete('kv_cache', where: 'account_id = ?', whereArgs: [accountId]);
     await _db.delete('offline_docs', where: 'account_id = ?', whereArgs: [accountId]);
+    await documents.clear(accountId);
     // Like pending uploads, reminder rules are user data: a cache purge (keepUploads) keeps them.
     if (!keepUploads) {
       await _db.delete('upload_queue', where: 'account_id = ?', whereArgs: [accountId]);
@@ -203,6 +231,7 @@ class CacheDb {
 
   /// [viaView]: stored only because the document matches an offline view, so a sync removes it again once the
   /// document leaves every offline view. Copies kept by hand or by automatic downloads use false.
+  /// [cached]: stored because the document was opened or preloaded; removed again when space is needed.
   Future<void> putOffline(
     String accountId,
     int docId,
@@ -210,6 +239,8 @@ class CacheDb {
     int size,
     String? modified, {
     bool viaView = false,
+    bool cached = false,
+    DateTime? lastUsed,
   }) => _db.insert('offline_docs', {
     'account_id': accountId,
     'doc_id': docId,
@@ -218,6 +249,8 @@ class CacheDb {
     'modified': modified,
     'downloaded_at': DateTime.now().millisecondsSinceEpoch,
     'via_view': viaView ? 1 : 0,
+    'cached': cached ? 1 : 0,
+    'last_used': (lastUsed ?? DateTime.now()).microsecondsSinceEpoch,
   }, conflictAlgorithm: ConflictAlgorithm.replace);
 
   Future<OfflineDoc?> offline(String accountId, int docId) async {
@@ -229,9 +262,51 @@ class CacheDb {
     return rows.isEmpty ? null : OfflineDoc.fromRow(rows.first);
   }
 
-  Future<List<OfflineDoc>> offlineDocs(String accountId) async {
-    final rows = await _db.query('offline_docs', where: 'account_id = ?', whereArgs: [accountId]);
+  /// Every stored copy of an account, or only the kept ones / only the [cached] ones.
+  Future<List<OfflineDoc>> offlineDocs(String accountId, {bool? cached}) async {
+    final rows = await _db.query(
+      'offline_docs',
+      where: cached == null ? 'account_id = ?' : 'account_id = ? AND cached = ${cached ? 1 : 0}',
+      whereArgs: [accountId],
+    );
     return rows.map(OfflineDoc.fromRow).toList();
+  }
+
+  /// Cached documents of all accounts, least recently used first: the size limit applies to the device.
+  Future<List<OfflineDoc>> cachedDocs() async {
+    final rows = await _db.query('offline_docs', where: 'cached = 1', orderBy: 'last_used, doc_id');
+    return rows.map(OfflineDoc.fromRow).toList();
+  }
+
+  Future<void> touchOffline(String accountId, int docId) => _db.update(
+    'offline_docs',
+    {'last_used': DateTime.now().microsecondsSinceEpoch},
+    where: 'account_id = ? AND doc_id = ?',
+    whereArgs: [accountId, docId],
+  );
+
+  /// Turns a cached copy into a kept one without downloading it again.
+  /// False when the copy was removed meanwhile.
+  Future<bool> keepOffline(String accountId, int docId, {bool viaView = false}) async => await _db.update(
+    'offline_docs',
+    {'cached': 0, 'via_view': viaView ? 1 : 0},
+    where: 'account_id = ? AND doc_id = ?',
+    whereArgs: [accountId, docId],
+  ) > 0;
+
+  /// Removes the entry of a cached copy. False when it is gone or was chosen to be kept meanwhile.
+  Future<bool> removeCached(String accountId, int docId) async => await _db.delete(
+    'offline_docs',
+    where: 'account_id = ? AND doc_id = ? AND cached = 1',
+    whereArgs: [accountId, docId],
+  ) > 0;
+
+  /// Drops cached data of accounts that no longer exist.
+  Future<void> keepAccounts(Set<String> accountIds) async {
+    final marks = List.filled(accountIds.length, '?').join(', ');
+    for (final table in ['kv_cache', 'offline_docs', 'documents']) {
+      await _db.delete(table, where: 'account_id NOT IN ($marks)', whereArgs: [...accountIds]);
+    }
   }
 
   Future<void> removeOffline(String accountId, int docId) =>
@@ -362,17 +437,27 @@ class OfflineDoc {
     this.modified,
     required this.downloadedAt,
     this.viaView = false,
+    this.cached = false,
+    required this.lastUsed,
   });
 
   final String accountId;
   final int docId;
   final String path;
+
+  /// Size on disk.
   final int size;
   final String? modified;
   final DateTime downloadedAt;
 
   /// Stored because of an offline view, not pinned (see [CacheDb.putOffline]).
   final bool viaView;
+
+  /// Stored because it was opened or preloaded: may be removed at any time (see [CacheDb.putOffline]).
+  final bool cached;
+
+  /// Orders cached copies: the one with the oldest value goes first.
+  final DateTime lastUsed;
 
   factory OfflineDoc.fromRow(Map<String, Object?> r) => OfflineDoc(
     accountId: r['account_id'] as String,
@@ -382,5 +467,18 @@ class OfflineDoc {
     modified: r['modified'] as String?,
     downloadedAt: DateTime.fromMillisecondsSinceEpoch(r['downloaded_at'] as int),
     viaView: r['via_view'] == 1,
+    cached: r['cached'] == 1,
+    lastUsed: DateTime.fromMicrosecondsSinceEpoch(r['last_used']! as int),
   );
+}
+
+extension AccountAccess on CacheDb {
+  static const _deniedKey = 'access.denied';
+
+  /// True after the server rejected the account's credentials, until a request succeeds again. Stored data is neither
+  /// shown nor handed out meanwhile, also after a restart without a connection.
+  Future<bool> accessDenied(String accountId) async => await get(accountId, _deniedKey) != null;
+
+  Future<void> setAccessDenied(String accountId, {required bool denied}) =>
+      denied ? put(accountId, _deniedKey, true) : delete(accountId, _deniedKey);
 }

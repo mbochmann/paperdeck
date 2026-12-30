@@ -5,6 +5,7 @@ import '../../core/accounts/session.dart';
 import '../../core/api/models.dart';
 import '../../core/data/repository.dart';
 import '../../core/widgets/common.dart';
+import '../documents/document_results.dart' show goneDocumentsProvider;
 
 final _trash = FutureProvider.autoDispose.family<Paginated<Document>, int>(
   (ref, page) => ref.watch(clientProvider).trash(page: page),
@@ -62,6 +63,7 @@ class _TrashPageState extends ConsumerState<_TrashPage> {
     try {
       await client.trashAction(restore ? 'restore' : 'empty', documents: ids);
       if (!mounted) return;
+      if (restore) ref.read(goneDocumentsProvider.notifier).remove(ids);
       invalidateMetadata(ref.invalidate);
       ref.invalidate(_trash);
       _go(1);

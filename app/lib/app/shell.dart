@@ -22,7 +22,9 @@ class AppShell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l = context.l10n;
     // Share the dashboard statistics request for both inbox icon states.
-    final count = ref.watch(inboxCountProvider).value ?? 0;
+    final inbox = ref.watch(inboxCountProvider);
+    // After an error the provider still holds the previous number.
+    final count = inbox.hasError ? 0 : inbox.value ?? 0;
     Widget inboxIcon(IconData icon) => Badge.count(count: count, isLabelVisible: count > 0, child: Icon(icon));
 
     final unread = ref.watch(unreadCountProvider).value ?? 0;

@@ -8,10 +8,29 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/accounts/session.dart';
+import '../../core/storage/app_settings.dart';
 import '../../core/storage/cache_db.dart';
-import '../../core/widgets/document_thumbnail.dart';
+import '../../core/storage/document_store.dart';
+import '../../core/storage/file_vault.dart';
+import '../../core/storage/thumbnail_cache.dart';
+
+export '../../core/storage/document_store.dart';
 
 final offlineRootProvider = Provider((ref) => getApplicationSupportDirectory);
+
+final documentStoreProvider = Provider(
+  (ref) => DocumentStore(ref.watch(cacheDbProvider), ref.watch(offlineRootProvider)),
+);
+
+/// Space used by the parts of the cache that can be cleared: cached documents of all accounts (the size limit applies
+/// to all of them together) and the thumbnails.
+final cacheUsageProvider = FutureProvider.autoDispose<int>(
+  (ref) async => await ref.watch(documentStoreProvider).cachedBytes() + await ThumbnailCache.sizeBytes(),
+);
+
+final documentCacheLimitProvider = Provider<int>(
+  (ref) => ref.watch(appSettingsProvider.select((s) => s.documentCacheMb)) * 1024 * 1024,
+);
 
 final storageUsageProvider = FutureProvider.autoDispose<int>((ref) async {
   final id = ref.watch(activeAccountProvider).id;
@@ -29,17 +48,9 @@ final storageUsageProvider = FutureProvider.autoDispose<int>((ref) async {
   return total;
 });
 
-Directory offlineDirectory(Directory root, String id) => Directory(p.join(root.path, 'offline', id));
-
-Future<void> clearLocalFiles(Directory root, String id) async {
-  final dir = offlineDirectory(root, id);
-  if (await dir.exists()) await dir.delete(recursive: true);
-  await ThumbnailCache.clear(accountId: id);
-}
-
-Future<void> clearLocalData(CacheDb db, Directory root, String id) async {
-  await clearLocalFiles(root, id);
-  await db.clearAccount(id, keepUploads: true);
+Future<void> clearLocalData(DocumentStore store, String id) async {
+  await store.clearFiles(id);
+  await store.db.clearAccount(id, keepUploads: true);
 }
 
 class MissingOfflineFile implements Exception {}
@@ -49,8 +60,9 @@ String offlineKey(int id) => 'offline.$id';
 /// Export without contacting the server. Keep file contents off the UI isolate.
 /// Older, manually saved files may have only the local index metadata.
 Future<int> writeOfflineZip(CacheDb db, String accountId, File target) async {
+  if (await db.accessDenied(accountId)) return 0;
   final entries = <({String path, int id, String json})>[];
-  for (final doc in await db.offlineDocs(accountId)) {
+  for (final doc in await db.offlineDocs(accountId, cached: false)) {
     final file = File(doc.path);
     if (!await file.exists() || await file.length() != doc.size) {
       throw MissingOfflineFile();
@@ -69,11 +81,14 @@ Future<int> writeOfflineZip(CacheDb db, String accountId, File target) async {
     ));
   }
   if (entries.isEmpty) return 0;
-  await Isolate.run(() {
+  final cipher = db.files.cipher;
+  await Isolate.run(() async {
+    final files = FileVault(cipher);
     final zip = ZipFileEncoder()..create(target.path, level: ZipFileEncoder.store);
     try {
       for (final item in entries) {
-        zip.addFileSync(File(item.path), 'documents/${item.id}${p.extension(item.path)}');
+        final content = await files.read(File(item.path));
+        zip.addArchiveFile(ArchiveFile.bytes('documents/${item.id}${p.extension(item.path)}', content));
         zip.addArchiveFile(ArchiveFile.string('metadata/${item.id}.json', item.json));
       }
     } finally {

@@ -39,7 +39,7 @@
   "settingsOfflineEnable": "Enable offline storage",
   "settingsOfflineWifiOnly": "Wi-Fi only",
   "settingsStorageUsed": "Storage used",
-  "settingsClearCache": "Clear preview cache",
+  "settingsClearCache": "Clear cache",
   "settingsExportOffline": "Export offline data",
   "settingsDeleteLocal": "Delete local data",
   "settingsContentManage": "Content management",
@@ -145,8 +145,8 @@
   "settingsRepair": "Download missing files",
   "settingsRepairHint": "Retry failed downloads and replace outdated copies",
   "settingsRepairConfirm": "Check all documents and download missing files? This can use significant data and storage.",
-  "settingsClearHint": "Remove cached document thumbnails",
-  "settingsCleared": "Preview cache cleared",
+  "settingsClearHint": "Previews and opened documents · {size}. Offline documents stay.",
+  "settingsCleared": "Cache cleared",
   "settingsExportHint": "Save this instance’s documents and metadata as an unencrypted ZIP",
   "settingsExportEmpty": "No offline documents to export",
   "settingsExportDone": "ZIP saved",
@@ -192,5 +192,28 @@
   "settingsOfflineViewsUnsupported": "Some filters of this view are not supported, so more documents may be stored.",
   "settingsOfflineViewCopy": "from an offline view",
   "settingsTrashPreviousPage": "Previous page",
-  "settingsTrashNextPage": "Next page"
+  "settingsTrashNextPage": "Next page",
+  "@settingsClearHint": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsDocumentCache": "Keep opened documents",
+  "settingsPreload": "Preload on Wi-Fi",
+  "settingsPreloadHint": "Previews of all documents and recent files, not on metered connections",
+  "settingsPreloadMonths": "Preloaded files",
+  "settingsPreloadThumbnails": "Previews only",
+  "settingsMonths": "{count, plural, =1{Last month} other{Last {count} months}}",
+  "@settingsMonths": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsEncryption": "Encrypt data on this device",
+  "settingsEncryptionReverted": "The encryption could not be changed, there may not be enough free space. Everything stays as it was.",
+  "settingsEncryptionHint": "Documents, previews and database. The app restarts and reloads its cache when you change this."
 }

@@ -1,8 +1,7 @@
-import 'dart:async';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -23,33 +22,65 @@ class DocumentPreview extends ConsumerStatefulWidget {
 class _DocumentPreviewState extends ConsumerState<DocumentPreview> with AutomaticKeepAliveClientMixin {
   @override
   bool get wantKeepAlive => true;
-  final token = CancelToken();
+  CancelToken token = CancelToken();
   final progress = ValueNotifier<double?>(null);
   late final files = DocumentFiles(ref);
-  late Future<Object> future = load();
+  Uint8List? content;
+  Object? error;
 
-  Future<Object> load() async {
-    final doc = widget.doc;
-    if (doc.isPdf) {
-      return files.file(
-        doc,
-        forPreview: true,
-        token: token,
+  /// A copy that cannot be displayed is fetched again once.
+  bool repaired = false;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  @override
+  void didUpdateWidget(DocumentPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Shown from the stored metadata first: the server may know a newer version. The old one stays until it is here.
+    if (oldWidget.doc.modified != widget.doc.modified) load();
+  }
+
+  Future<void> load({bool fresh = false}) async {
+    token.cancel();
+    final current = token = CancelToken();
+    try {
+      final bytes = await files.bytes(
+        widget.doc,
+        fresh: fresh,
+        token: current,
         progress: (received, total) {
-          if (mounted) progress.value = total > 0 ? received / total : null;
+          if (mounted && !current.isCancelled) progress.value = total > 0 ? received / total : null;
         },
       );
+      if (!mounted || current.isCancelled) return;
+      if (content == null || !listEquals(content, bytes)) setState(() => content = bytes);
+    } catch (e) {
+      if (mounted && !current.isCancelled && content == null) setState(() => error = e);
     }
-    final local = await files.offline(doc.id);
-    if (local != null) return local.readAsBytes();
-    return files.client.preview(doc.id, cancelToken: token);
+  }
+
+  void retry({bool fresh = false}) {
+    setState(() {
+      progress.value = null;
+      error = null;
+      content = null;
+    });
+    load(fresh: fresh);
+  }
+
+  void repair() {
+    if (repaired || !mounted) return;
+    repaired = true;
+    retry(fresh: true);
   }
 
   @override
   void dispose() {
     token.cancel();
-    // Wait for any outstanding file operation before releasing its directory.
-    unawaited(future.then((_) => files.release(), onError: (Object _) => files.release()));
     progress.dispose();
     super.dispose();
   }
@@ -58,63 +89,51 @@ class _DocumentPreviewState extends ConsumerState<DocumentPreview> with Automati
   Widget build(BuildContext context) {
     super.build(context);
     final doc = widget.doc;
-    return FutureBuilder<Object>(
-      future: future,
-      builder: (ctx, snapshot) {
-        Widget content;
-        if (snapshot.hasError) {
-          content = SingleChildScrollView(
-            child: ErrorView(
-              error: snapshot.error!,
-              onRetry: () => setState(() {
-                progress.value = null;
-                future = load();
-              }),
-            ),
-          );
-        } else if (snapshot.connectionState != ConnectionState.done) {
-          content = Center(
-            child: ValueListenableBuilder(
-              valueListenable: progress,
-              builder: (_, v, _) => CircularProgressIndicator(value: v),
-            ),
-          );
-        } else if (snapshot.data case File file) {
-          return _Pdf(path: file.path);
-        } else {
-          content = InteractiveViewer(
-            maxScale: 8,
-            child: Image.memory(
-              snapshot.data! as Uint8List,
-              fit: BoxFit.contain,
-              errorBuilder: (_, _, _) => DocumentThumbnail(
-                docId: doc.id,
-                width: 240,
-                height: 320,
-                version: doc.modified?.toIso8601String() ?? '',
-              ),
-            ),
-          );
-        }
-        if (doc.isPdf) return content;
-        return Column(
-          children: [
-            Expanded(child: Center(child: content)),
-            FilledButton.icon(
-              onPressed: widget.openOriginal,
-              icon: const Icon(Icons.ios_share),
-              label: Text(ctx.l10n.docsOpenOriginal),
-            ),
-          ],
-        );
-      },
+    final bytes = content;
+    final Widget view;
+    if (error != null) {
+      view = SingleChildScrollView(
+        child: ErrorView(error: error!, onRetry: retry),
+      );
+    } else if (bytes == null) {
+      view = Center(
+        child: ValueListenableBuilder(
+          valueListenable: progress,
+          builder: (_, v, _) => CircularProgressIndicator(value: v),
+        ),
+      );
+    } else if (doc.isPdf) {
+      return _Pdf(key: ObjectKey(bytes), docId: doc.id, content: bytes, onUnreadable: repair);
+    } else {
+      view = InteractiveViewer(
+        maxScale: 8,
+        child: Image.memory(
+          bytes,
+          fit: BoxFit.contain,
+          errorBuilder: (_, _, _) =>
+              DocumentThumbnail(docId: doc.id, width: 240, height: 320, version: doc.version ?? ''),
+        ),
+      );
+    }
+    if (doc.isPdf) return view;
+    return Column(
+      children: [
+        Expanded(child: Center(child: view)),
+        FilledButton.icon(
+          onPressed: widget.openOriginal,
+          icon: const Icon(Icons.ios_share),
+          label: Text(context.l10n.docsOpenOriginal),
+        ),
+      ],
     );
   }
 }
 
 class _Pdf extends StatefulWidget {
-  const _Pdf({required this.path});
-  final String path;
+  const _Pdf({super.key, required this.docId, required this.content, required this.onUnreadable});
+  final int docId;
+  final Uint8List content;
+  final VoidCallback onUnreadable;
   @override
   State<_Pdf> createState() => _PdfState();
 }
@@ -139,8 +158,10 @@ class _PdfState extends State<_Pdf> {
     return Column(
       children: [
         Expanded(
-          child: PdfViewer.file(
-            widget.path,
+          child: PdfViewer.data(
+            widget.content,
+            // pdfrx shares open documents by name: a new version needs one of its own.
+            sourceName: 'document-${widget.docId}-${identityHashCode(widget.content)}',
             controller: viewer,
             params: PdfViewerParams(
               onViewerReady: (_, _) {
@@ -150,7 +171,10 @@ class _PdfState extends State<_Pdf> {
                 if (n != null && mounted) page.value = n;
               },
               pagePaintCallbacks: [searcher.pageTextMatchPaintCallback],
-              errorBannerBuilder: (_, e, _, _) => SingleChildScrollView(child: ErrorView(error: e)),
+              errorBannerBuilder: (_, e, _, _) {
+                WidgetsBinding.instance.addPostFrameCallback((_) => widget.onUnreadable());
+                return SingleChildScrollView(child: ErrorView(error: e));
+              },
             ),
           ),
         ),

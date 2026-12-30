@@ -8,6 +8,7 @@ import '../../core/api/models.dart';
 import '../../core/data/repository.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/document_card.dart';
+import '../documents/document_results.dart';
 import '../documents/quick_edit_sheet.dart';
 import 'inbox_providers.dart';
 
@@ -62,6 +63,34 @@ class _InboxState extends ConsumerState<_Inbox> {
     } finally {
       if (mounted) setState(() => _loadingMore = false);
     }
+  }
+
+  /// Refreshes the pages loaded before, so that the list keeps its length and the user their place in it.
+  Future<void> _reloadFollowing(Paginated<Document> first) async {
+    final seen = {for (final doc in first.results) doc.id};
+    final docs = <Document>[];
+    var page = 1;
+    var more = first.hasMore;
+    try {
+      while (more && page < _page) {
+        final next = await ref.read(clientProvider).documents(inboxQuery, page: page + 1);
+        if (!mounted || ref.read(inboxProvider).value?.data != first) return;
+        docs.addAll(next.results.where((d) => seen.add(d.id)));
+        more = next.hasMore && next.results.isNotEmpty;
+        page++;
+      }
+    } catch (_) {
+      more = true; // "Load more" continues after what could be loaded.
+    }
+    if (!mounted) return;
+    setState(() {
+      _extra
+        ..clear()
+        ..addAll(docs);
+      _page = page;
+      _hasNext = more;
+      _dismissed.clear();
+    });
   }
 
   Future<bool> _write(Future<TaskStatus> Function() operation) async {
@@ -141,6 +170,7 @@ class _InboxState extends ConsumerState<_Inbox> {
         if (!confirmed || !mounted) return false;
         return _write(() async {
           await client.deleteDocument(doc.id);
+          if (mounted) forgetDocuments(ref, [doc.id]);
           return TaskStatus.success;
         });
       },
@@ -191,9 +221,13 @@ class _InboxState extends ConsumerState<_Inbox> {
       ref.listen(inboxProvider, (_, next) {
         // Refreshing AsyncData still contains the dismissed rows.
         if (next is AsyncData && !next.isLoading) {
-          _extra.clear();
-          _page = 1;
-          _dismissed.clear();
+          if (_page > 1 && !next.requireValue.fromCache) {
+            _reloadFollowing(next.requireValue.data);
+          } else {
+            _extra.clear();
+            _page = 1;
+            _dismissed.clear();
+          }
         }
       });
     }

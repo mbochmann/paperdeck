@@ -312,6 +312,10 @@ class Document {
   final String? content;
   final DateTime? created;
   final DateTime? modified;
+
+  /// Tells stored files and thumbnails of this state from older ones. In UTC, so that everyone names the same one.
+  String? get version => modified?.toUtc().toIso8601String();
+
   final DateTime? added;
   final int? archiveSerialNumber;
   final String? originalFileName;
@@ -370,7 +374,7 @@ class Document {
     'tags': tags,
     'content': content,
     'created_date': created == null ? null : _ymd(created!),
-    'modified': modified?.toUtc().toIso8601String(),
+    'modified': version,
     'added': added?.toUtc().toIso8601String(),
     'archive_serial_number': archiveSerialNumber,
     'original_file_name': originalFileName,

@@ -168,7 +168,7 @@ class DocumentContent extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       children: [
         if (text.isEmpty)
-          EmptyState(icon: Icons.text_snippet_outlined, title: l.docsNoText)
+          EmptyState(icon: Icons.text_snippet_outlined, title: doc.content == null ? l.docsNoTextOffline : l.docsNoText)
         else ...[
           Align(
             alignment: Alignment.centerRight,

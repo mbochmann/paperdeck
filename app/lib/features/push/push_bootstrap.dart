@@ -10,6 +10,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/router.dart';
 import '../../core/accounts/account_store.dart';
 import '../../core/accounts/session.dart';
+import '../../core/distribution.dart';
+import '../../core/storage/local_storage.dart';
 import '../notifications/notifications_providers.dart';
 import '../updates/update_service.dart';
 import '../widget/widget_bridge.dart';
@@ -29,7 +31,8 @@ const _options = FirebaseOptions(
   projectId: String.fromEnvironment('FIREBASE_PROJECT_ID'),
   messagingSenderId: String.fromEnvironment('FIREBASE_SENDER_ID'),
 );
-bool get firebaseConfigured => [
+/// Never for a fork's build, whatever it was built with: the services belong to the original.
+bool get firebaseConfigured => buildDistribution != Distribution.mb && [
   _options.apiKey,
   _options.appId,
   _options.projectId,
@@ -45,10 +48,14 @@ Future<void> firebaseBackgroundMessage(RemoteMessage message) async {
   if (!firebaseConfigured) return;
   await _initFirebase();
   await initNotifications();
-  if (PushPayload(message.data).hosted) {
-    await showHostedPushInBackground(message.data);
-  } else {
-    await showPush(message.data);
+  try {
+    if (PushPayload(message.data).hosted) {
+      await showHostedPushInBackground(message.data);
+    } else {
+      await showPush(message.data);
+    }
+  } finally {
+    await closeSideDatabases();
   }
   // No widget data is loaded here: only flag the home-screen widget; the app refreshes it when it runs.
   await const HomeWidgetBridge().markNew().ignoreErrors();
@@ -108,17 +115,24 @@ Future<void> _refresh(
   }
 }
 
+/// Pushes that arrive together are shown one after the other: they share a database that is closed in between.
+Future<void> _shown = Future.value();
+
 Future<void> _initUnified(SecureKeyValue kv, [VoidCallback? onForegroundMessage]) async {
   await UnifiedPush.initialize(
     onRefresh: (data, id) =>
         _refresh(kv, 'unifiedpush', data, id).ignoreErrors(),
-    onMessage: (data, id) async {
+    onMessage: (data, id) => _shown = _shown.then((_) async {
       final c = await PushServerStore(kv).load(id);
       if (c?.transport != 'unifiedpush') return;
-      await showPush(data);
+      try {
+        await showPush(data);
+      } finally {
+        if (onForegroundMessage == null) await closeSideDatabases();
+      }
       await const HomeWidgetBridge().markNew().ignoreErrors();
       onForegroundMessage?.call();
-    },
+    }).ignoreErrors(),
   );
 }
 

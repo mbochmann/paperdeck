@@ -5,7 +5,10 @@ import '../../core/api/api_exception.dart';
 import '../../core/api/document_query.dart';
 import '../../core/api/models.dart';
 import '../../core/api/paperless_client.dart';
+import '../../core/data/local_documents.dart';
 import '../../core/data/repository.dart';
+import '../sync/index_sync.dart';
+import '../sync/offline_storage.dart';
 
 final inboxCountProvider = FutureProvider<int>((ref) async {
   final stats = await ref.watch(statisticsProvider.future);
@@ -16,15 +19,26 @@ const inboxQuery = DocumentQuery(inInbox: true, sortField: SortField.added, sort
 
 final inboxProvider = FutureProvider.autoDispose<Cached<Paginated<Document>>>((ref) {
   final client = ref.watch(clientProvider);
+  final account = ref.watch(activeAccountProvider).id;
+  final store = ref.watch(documentStoreProvider);
   return cachedFetch(
     ref,
     key: 'inbox.page1',
-    fetch: () => client.documents(inboxQuery),
+    fetch: () async {
+      try {
+        return await client.documents(inboxQuery);
+      } on ApiException catch (e) {
+        if (e.kind == ApiErrorKind.forbidden) purgeIfRefused(client, account, store).ignore();
+        rethrow;
+      }
+    },
     encode: (page) => {
       'count': page.count,
       'results': [for (final doc in page.results) doc.toJson()],
     },
     decode: (json) => Paginated.fromJson(json! as Map<String, dynamic>, Document.fromJson),
+    local: () => localDocuments(ref.read(cacheDbProvider), account, inboxQuery),
+    localOffline: true,
   );
 });
 

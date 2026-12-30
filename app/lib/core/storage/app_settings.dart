@@ -20,6 +20,9 @@ class AppSettings {
     this.offlineEnabled = false,
     this.offlineAutoDownload = false,
     this.offlineWifiOnly = true,
+    this.documentCacheMb = 2048,
+    this.preload = true,
+    this.preloadMonths = 3,
     this.biometricLock = false,
     this.screenshotProtection = false,
     this.removeInboxTagsOnSave = false,
@@ -48,6 +51,13 @@ class AppSettings {
   final bool offlineEnabled;
   final bool offlineAutoDownload;
   final bool offlineWifiOnly;
+
+  /// Space for documents stored because they were opened or preloaded. 0 = store none.
+  final int documentCacheMb;
+
+  /// On unmetered Wi-Fi: thumbnails of all documents and the files of the last [preloadMonths] months.
+  final bool preload;
+  final int preloadMonths;
   final bool biometricLock;
   final bool screenshotProtection;
 
@@ -80,6 +90,9 @@ class AppSettings {
     bool? offlineEnabled,
     bool? offlineAutoDownload,
     bool? offlineWifiOnly,
+    int? documentCacheMb,
+    bool? preload,
+    int? preloadMonths,
     bool? biometricLock,
     bool? screenshotProtection,
     bool? removeInboxTagsOnSave,
@@ -103,6 +116,9 @@ class AppSettings {
     offlineEnabled: offlineEnabled ?? this.offlineEnabled,
     offlineAutoDownload: offlineAutoDownload ?? this.offlineAutoDownload,
     offlineWifiOnly: offlineWifiOnly ?? this.offlineWifiOnly,
+    documentCacheMb: documentCacheMb ?? this.documentCacheMb,
+    preload: preload ?? this.preload,
+    preloadMonths: preloadMonths ?? this.preloadMonths,
     biometricLock: biometricLock ?? this.biometricLock,
     screenshotProtection: screenshotProtection ?? this.screenshotProtection,
     removeInboxTagsOnSave: removeInboxTagsOnSave ?? this.removeInboxTagsOnSave,
@@ -135,6 +151,9 @@ class AppSettings {
       offlineEnabled: p.getBool('offlineEnabled') ?? d.offlineEnabled,
       offlineAutoDownload: p.getBool('offlineAutoDownload') ?? d.offlineAutoDownload,
       offlineWifiOnly: p.getBool('offlineWifiOnly') ?? d.offlineWifiOnly,
+      documentCacheMb: p.getInt('documentCacheMb') ?? d.documentCacheMb,
+      preload: p.getBool('preload') ?? d.preload,
+      preloadMonths: p.getInt('preloadMonths') ?? d.preloadMonths,
       biometricLock: p.getBool('biometricLock') ?? d.biometricLock,
       screenshotProtection: p.getBool('screenshotProtection') ?? d.screenshotProtection,
       removeInboxTagsOnSave: p.getBool('removeInboxTagsOnSave') ?? d.removeInboxTagsOnSave,
@@ -165,6 +184,9 @@ class AppSettings {
     await p.setBool('offlineEnabled', offlineEnabled);
     await p.setBool('offlineAutoDownload', offlineAutoDownload);
     await p.setBool('offlineWifiOnly', offlineWifiOnly);
+    await p.setInt('documentCacheMb', documentCacheMb);
+    await p.setBool('preload', preload);
+    await p.setInt('preloadMonths', preloadMonths);
     await p.setBool('biometricLock', biometricLock);
     await p.setBool('screenshotProtection', screenshotProtection);
     await p.setBool('removeInboxTagsOnSave', removeInboxTagsOnSave);

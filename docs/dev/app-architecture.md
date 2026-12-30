@@ -13,8 +13,8 @@ applicationId / bundle id `at.daschmidt.paperdeck`, license GPL-3.0-only.
 | HTTP | dio 5 + custom `HttpClient` (`core/api/http_factory.dart`) | upload/download progress, cancellation, own CA, mTLS, fingerprint pinning for self-signed servers |
 | Secrets | flutter_secure_storage (iOS Keychain, Android Keystore-backed) | tokens, header values, client certificates never touch plain storage |
 | Preferences | shared_preferences | non-secret UI settings only |
-| Offline cache | sqflite (`core/storage/cache_db.dart`) | JSON response cache per account, offline document index, upload queue, sync log |
-| PDF | pdfrx (PDFium) | fast native rendering, text search, zoom, works offline from a local file |
+| Offline cache | sqflite over sqlite3 with SQLite3 Multiple Ciphers (`core/storage/cache_db.dart`) | JSON response cache per account, offline document index, upload queue, sync log |
+| PDF | pdfrx (PDFium) | fast native rendering, text search, zoom, works offline from bytes in memory |
 | Scanner | cunning_document_scanner (ML Kit Document Scanner on Android, VisionKit on iOS) | automatic edge detection, perspective correction, multi-page; result combined into one PDF with `package:pdf` |
 | Push | APNs (iOS, native method channel), FCM (Android, optional, build-time config), UnifiedPush (Android, optional) | either the self-hosted push server, which talks to the platform services directly, or (opt-in, Android) the operator's "Paperdeck Push" relay |
 | Localisation | gen-l10n (ARB), English + German | parts per feature merged by `tool/merge_arb.dart` |
@@ -38,8 +38,9 @@ lib/
 
 Rules:
 - Data access only through `PaperlessClient`; cached reads through `core/data/repository.dart`.
-  `cachedFetch` serves the last stored copy only on *network* errors and marks it (`Cached.fromCache`), the UI then
-  shows `OfflineBanner`. Other errors surface.
+  `cachedFetch` first yields the stored copy, then the server's answer. If the server cannot be reached the stored copy
+  stays and is marked (`Cached.fromCache`), the UI then shows `OfflineBanner`. A refresh of data on show (pull to refresh,
+  `invalidate`) waits for the server. 401 and 403 surface as errors, see [decision 7](decisions.md). Use `settled()` to await the final state of such a provider.
 - Every endpoint/parameter must exist in `docs/research/paperless-ngx-3.6.2-openapi.json`. Version differences
   are gated on `PaperlessClient.apiVersion` (negotiated at login: `min(server X-Api-Version, 10)`).
 - Errors: catch `ApiException`, show `errorMessage(context, e)` / `showErrorSnack`. Loading, empty and error
@@ -51,6 +52,23 @@ Rules:
 - Screens inside a feature navigate with `Navigator.push(MaterialPageRoute(...))`; only deep-linkable screens get
   a route in `app/router.dart`.
 - No secrets in logs. No hard-coded hosts. Certificate verification is never disabled.
+
+## Storage on the device
+
+`core/storage/local_storage.dart` opens everything before the first frame and `app/app_root.dart` rebuilds the whole
+app when that has to happen again (encryption switched).
+
+- `CacheDb`: JSON answers per account and key, the document index (`documents`), stored files (`offline_docs`), upload
+  queue, sync log.
+- `DocumentStore`: one file per account and document. Rows marked `cached` were opened or preloaded and make room by
+  last use; rows without the mark were kept by the user and never do. A copy is current when its `modified` matches.
+- `features/sync/index_sync.dart` compares id and `modified` of all documents with the index, loads what changed and
+  purges what the server no longer lists (deleted, or no longer visible to this user) with file, thumbnail and details.
+- `features/sync/preloader.dart` runs after a successful sync, in the foreground, on unmetered Wi-Fi: thumbnails two at a
+  time, then files one at a time, newest first. It keeps no list of its own; what is stored is skipped, so it resumes.
+- Purging, limits and the index are always per account id.
+
+See [decisions 6 and 7](decisions.md) for the encryption and what it does not cover.
 
 ## Push modes
 
@@ -72,9 +90,10 @@ notification is posted on start and resume only; there is no background work for
 
 ## Distributions
 
-`core/distribution.dart` (`distributionProvider`) says whether this is the `play` or the `github` build; see
+`core/distribution.dart` (`distributionProvider`) says whether this is the `play`, the `github` or the
+`mb` build; see
 [ci.md](ci.md#android-distributions). Every updater entry point hangs off `updatesSupportedProvider`, which is false in
-Play builds: no settings rows, banner, `/update` route, GitHub request, update notification or channel. Gate anything
+Play and `mb` builds: no settings rows, banner, `/update` route, GitHub request, update notification or channel. Gate anything
 new that is updater-related on it.
 
 "What's new" (`features/whatsnew`) reads the running version's section from the bundled `assets/CHANGELOG.md`, or from

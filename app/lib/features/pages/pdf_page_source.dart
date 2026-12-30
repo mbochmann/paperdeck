@@ -1,10 +1,6 @@
-import 'dart:io';
-
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../../core/api/models.dart';
@@ -31,22 +27,14 @@ final pdfPageSourceProvider = Provider<PdfPageSourceLoader>((ref) => loadPdfrxPa
 
 /// Downloads the current original (the file the server edits; never a possibly stale offline copy).
 Future<PdfPageSource> loadPdfrxPageSource(PaperlessClient client, Document doc, CancelToken cancelToken) async {
-  final dir = await (await getApplicationCacheDirectory()).createTemp('paperdeck-pages-');
-  try {
-    final path = p.join(dir.path, 'document.pdf');
-    await client.downloadDocument(doc.id, path, original: true, cancelToken: cancelToken);
-    pdfrxFlutterInitialize();
-    return _PdfrxPageSource(await PdfDocument.openFile(path), dir);
-  } catch (_) {
-    await dir.delete(recursive: true);
-    rethrow;
-  }
+  final content = await client.documentBytes(doc.id, original: true, cancelToken: cancelToken);
+  pdfrxFlutterInitialize();
+  return _PdfrxPageSource(await PdfDocument.openData(content, sourceName: 'pages-${doc.id}'));
 }
 
 class _PdfrxPageSource implements PdfPageSource {
-  _PdfrxPageSource(this.document, this.directory);
+  _PdfrxPageSource(this.document);
   final PdfDocument document;
-  final Directory directory;
 
   @override
   int get pageCount => document.pages.length;
@@ -55,12 +43,5 @@ class _PdfrxPageSource implements PdfPageSource {
   Widget page(BuildContext context, int number) => PdfPageView(document: document, pageNumber: number);
 
   @override
-  Future<void> dispose() async {
-    await document.dispose();
-    try {
-      await directory.delete(recursive: true);
-    } on FileSystemException {
-      // The platform may already have evicted the cache entry.
-    }
-  }
+  Future<void> dispose() => document.dispose();
 }

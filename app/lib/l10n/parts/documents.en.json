@@ -134,5 +134,7 @@
   "docsRemoveOffline": "Remove offline copy",
   "docsKeptOffline": "Available offline",
   "docsRemovedOffline": "Offline copy removed",
-  "docsOfflineBadge": "Available offline"
+  "docsOfflineBadge": "Available offline",
+  "docsOfflineSearch": "Searched by title, correspondent, type, tag, date and ASN. The document text can only be searched on the server.",
+  "docsNoTextOffline": "The text is not stored on this device. Open the document once with a connection."
 }

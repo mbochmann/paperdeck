@@ -21,6 +21,7 @@ import '../../core/storage/offline_views.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/document_thumbnail.dart';
 import '../sync/offline_storage.dart';
+import '../sync/preloader.dart';
 import '../sync/sync_service.dart';
 import 'settings_rows.dart';
 import 'trash_screen.dart';
@@ -153,14 +154,46 @@ class _SyncControls extends ConsumerWidget {
         ]),
         heading(l.homeStorage),
         ...separated([
+          choice(
+            context,
+            Icons.folder_copy_outlined,
+            l.settingsDocumentCache,
+            s.documentCacheMb,
+            {
+              0: l.settingsIntervalOff,
+              for (final mb in [500, 1024, 2048, 5120, 10240]) mb: formatBytes(mb == 500 ? 500 << 20 : mb << 20),
+            },
+            (v) => runAction(context, () async {
+              final store = ref.read(documentStoreProvider);
+              await ref.read(appSettingsProvider.notifier).update((s) => s.copyWith(documentCacheMb: v));
+              await store.trim(v << 20);
+              if (context.mounted) ref.invalidate(cacheUsageProvider);
+            }),
+          ),
+          toggle(
+            Icons.downloading_outlined,
+            l.settingsPreload,
+            s.preload,
+            (v) => update((s) => s.copyWith(preload: v)),
+            hint: l.settingsPreloadHint,
+          ),
+          if (s.preload)
+            choice(context, Icons.date_range_outlined, l.settingsPreloadMonths, s.preloadMonths, {
+              0: l.settingsPreloadThumbnails,
+              for (final m in [1, 3, 6, 12]) m: l.settingsMonths(m),
+            }, (v) => update((s) => s.copyWith(preloadMonths: v))),
           setting(
             Icons.cleaning_services_outlined,
             l.settingsClearCache,
-            hint: l.settingsClearHint,
+            hint: l.settingsClearHint(
+              ref.watch(cacheUsageProvider).when(data: formatBytes, loading: () => '…', error: (_, _) => '–'),
+            ),
             tap: busy
                 ? null
                 : () => maintain(() async {
-                    await ThumbnailCache.clear(accountId: id);
+                    await ref.read(preloaderProvider).stop();
+                    await ThumbnailCache.clear();
+                    await ref.read(documentStoreProvider).clearCached();
                     if (context.mounted) showSnack(context, l.settingsCleared);
                   }),
           ),
@@ -186,7 +219,8 @@ class _SyncControls extends ConsumerWidget {
                     );
                     if (!ok || !context.mounted || id != ref.read(activeAccountProvider).id) return;
                     maintain(() async {
-                      await clearLocalData(ref.read(cacheDbProvider), await ref.read(offlineRootProvider)(), id);
+                      await ref.read(preloaderProvider).stop();
+                      await clearLocalData(ref.read(documentStoreProvider), id);
                       if (context.mounted) showSnack(context, l.settingsDeleted);
                     });
                   },
@@ -398,7 +432,9 @@ final _offlineDocsProvider = FutureProvider.autoDispose<List<(OfflineDoc, String
   ref.watch(offlineIdsProvider);
   final id = ref.watch(activeAccountProvider).id;
   final db = ref.watch(cacheDbProvider);
-  final docs = await db.offlineDocs(id);
+  ref.watch(accessChangesProvider);
+  if (await db.accessDenied(id)) return const [];
+  final docs = await db.offlineDocs(id, cached: false);
   final out = <(OfflineDoc, String)>[];
   for (final doc in docs) {
     final meta = (await db.get(id, offlineKey(doc.docId)))?.value;

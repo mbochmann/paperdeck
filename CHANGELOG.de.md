@@ -5,6 +5,26 @@ und [Semantic Versioning](https://semver.org/lang/de/). Die Daten geben die Ver�
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- Geöffnete Dokumente bleiben auf dem Gerät und öffnen sich beim nächsten Mal ohne Download. Unter Einstellungen ›
+  Synchronisierung & Speicher legst du fest, wie viel Platz sie belegen dürfen (Standard 2 GB), und kannst sie löschen.
+  Offline gespeicherte Dokumente sind davon nicht betroffen.
+- Im WLAN ohne Volumenbegrenzung lädt die App die Miniaturen aller Dokumente und die Dateien der letzten Monate im Voraus.
+  Die Zahl der Monate ist einstellbar, das Vorladen lässt sich abschalten.
+- Ohne Verbindung kannst du nach Titel, Korrespondent, Dokumenttyp, Tags, Datum und Archivnummer suchen. Der Inhalt der
+  Dokumente lässt sich weiterhin nur auf dem Server durchsuchen.
+- Alles, was auf dem Gerät liegt, ist verschlüsselt: Dokumente, Miniaturen, Offline-Kopien, Upload-Warteschlange und
+  Datenbank. Das lässt sich in den Einstellungen abschalten. Offline gespeicherte Dokumente bleiben beim Umschalten erhalten.
+
+### Geändert
+
+- Listen, Labels, gespeicherte Ansichten, Startseite und Dokumentdetails erscheinen sofort vom Gerät und werden im
+  Hintergrund aktualisiert, ohne dass die Liste springt.
+- Die App-Sperre ist ab dem ersten Start an, wenn das Gerät eine Bildschirmsperre hat. In den Einstellungen lässt sie sich ausschalten.
+- PDFs werden aus dem Arbeitsspeicher angezeigt. Beim Ansehen entsteht keine unverschlüsselte Kopie.
+- Verweigert der Server den Zugriff, werden die betroffenen gespeicherten Daten nicht mehr angezeigt.
+
 ## [0.1.19] - 2026-12-29
 
 ### Sicherheit

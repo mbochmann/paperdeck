@@ -5,6 +5,25 @@ and [Semantic Versioning](https://semver.org/). Dates indicate publication.
 
 ## [Unreleased]
 
+### Added
+
+- Opened documents stay on the device and open without a download the next time. Settings › Sync & storage sets how much
+  space they may use (2 GB by default) and clears them; documents you keep offline are not affected.
+- On unmetered Wi-Fi the app loads the thumbnails of all documents and the files of the last months in advance. The number
+  of months can be set, and preloading can be turned off.
+- Without a connection you can search by title, correspondent, document type, tags, date and archive serial number.
+  Document contents can still only be searched on the server.
+- Everything stored on the device is encrypted: documents, thumbnails, offline copies, the upload queue and the database.
+  This can be turned off in the settings. Documents kept offline are preserved when you switch.
+
+### Changed
+
+- Lists, labels, saved views, the home screen and document details appear at once from the device and are updated in the
+  background without moving the list.
+- The app lock is on from the first start if the device has a screen lock. The settings turn it off.
+- PDFs are displayed from memory. No unencrypted copy is written while viewing.
+- When the server refuses access, the stored data it refers to is no longer shown.
+
 ## [0.1.19] - 2026-12-29
 
 ### Security

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpException;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -232,6 +233,54 @@ class PaperlessClient {
     return _fileNameFrom(r.headers.value('content-disposition'));
   });
 
+  /// Streams the archived (or original) file to [consume] without storing it anywhere. Returns the file name.
+  Future<String?> readDocument(
+    int id,
+    Future<void> Function(Stream<List<int>> content) consume, {
+    bool original = false,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) => _wrap(() async {
+    final r = await _dio.get<ResponseBody>(
+      '/api/documents/$id/download/',
+      queryParameters: {if (original) 'original': true},
+      cancelToken: cancelToken,
+      options: Options(responseType: ResponseType.stream, receiveTimeout: const Duration(minutes: 10)),
+    );
+    final compressed = r.headers.value('content-encoding') != null;
+    final total = compressed ? -1 : int.tryParse(r.headers.value('content-length') ?? '') ?? -1;
+    Stream<List<int>> counted() async* {
+      var received = 0;
+      await for (final chunk in r.data!.stream) {
+        received += chunk.length;
+        onProgress?.call(received, total);
+        yield chunk;
+      }
+      if (total >= 0 && received != total) throw const HttpException('Incomplete download');
+    }
+
+    await consume(counted());
+    return _fileNameFrom(r.headers.value('content-disposition'));
+  });
+
+  /// The archived (or original) file, held in memory only.
+  Future<Uint8List> documentBytes(
+    int id, {
+    bool original = false,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    final out = BytesBuilder(copy: false);
+    await readDocument(
+      id,
+      (content) => content.forEach(out.add),
+      original: original,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+    return out.takeBytes();
+  }
+
   Future<Uint8List> preview(int id, {CancelToken? cancelToken}) => _bytes('/api/documents/$id/preview/', cancelToken);
 
   Future<Map<String, dynamic>> metadata(int id) => _wrap(() async {
@@ -381,21 +430,37 @@ class PaperlessClient {
     return d is String ? d : (d is Map ? '${d['task_id'] ?? d['id'] ?? ''}' : '$d');
   });
 
+  static const _metadataFields =
+      'id,title,correspondent,document_type,storage_path,tags,created,created_date,modified,added,'
+      'archive_serial_number,original_file_name,archived_file_name,owner,user_can_change,notes,'
+      'custom_fields,page_count,mime_type';
+
   // Offline sync needs a stable order and a trustworthy count before pruning.
   /// Fetch document metadata without transferring full OCR text on API v10.
-  Future<Paginated<Document>> offlineMetadata({required int page, CancelToken? cancelToken}) => _wrap(() async {
+  Future<Paginated<Document>> offlineMetadata({required int page, CancelToken? cancelToken}) => _listing({
+    'ordering': 'id',
+    'page': page,
+    'page_size': 100,
+    if (apiVersion >= 10) 'fields': _metadataFields,
+  }, cancelToken);
+
+  /// Id and modification time of every visible document, in large pages: tells what changed, what was deleted and
+  /// what the user may no longer see.
+  Future<Paginated<Document>> documentVersions({required int page, CancelToken? cancelToken}) =>
+      _listing({'ordering': 'id', 'page': page, 'page_size': 1000, 'fields': 'id,modified'}, cancelToken);
+
+  /// Metadata like [offlineMetadata] for the given documents (at most 100). Ids that are gone are missing.
+  Future<List<Document>> documentsById(List<int> ids, {CancelToken? cancelToken}) async => (await _listing({
+    'id__in': ids.join(','),
+    'ordering': 'id',
+    'page_size': ids.length,
+    'fields': _metadataFields,
+  }, cancelToken)).results;
+
+  Future<Paginated<Document>> _listing(Map<String, dynamic> query, CancelToken? cancelToken) => _wrap(() async {
     final response = await _dio.get<Map<String, dynamic>>(
       '/api/documents/',
-      queryParameters: {
-        'ordering': 'id',
-        'page': page,
-        'page_size': 100,
-        if (apiVersion >= 10)
-          'fields':
-              'id,title,correspondent,document_type,storage_path,tags,created,created_date,modified,added,'
-              'archive_serial_number,original_file_name,archived_file_name,owner,user_can_change,notes,'
-              'custom_fields,page_count,mime_type',
-      },
+      queryParameters: query,
       cancelToken: cancelToken,
     );
     final data = response.data;

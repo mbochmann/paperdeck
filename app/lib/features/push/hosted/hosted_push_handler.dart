@@ -1,10 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
-import 'package:sqflite/sqflite.dart';
+import 'package:sqflite/sqflite.dart' show getDatabasesPath;
 
 import '../../../core/accounts/account_store.dart';
 import '../../../core/accounts/session.dart';
 import '../../../core/storage/cache_db.dart';
+import '../../../core/storage/local_storage.dart';
 import '../push_notifications.dart';
 import '../push_payload.dart';
 import '../push_server_client.dart';
@@ -50,12 +51,21 @@ Future<void> showHostedPush(Ref ref, Json data) async {
 /// Relay push in the Firebase background isolate. Also keeps a rarely opened installation alive on the relay.
 Future<void> showHostedPushInBackground(Json data) async {
   final kv = PlatformSecureKeyValue();
-  await _show(
+  CacheDb? opened;
+  Future<void> show() => _show(
     PushPayload(data),
     kv,
-    // Not closed: sqflite shares the native connection with a still running UI isolate.
-    () async => CacheDb.open(p.join(await getDatabasesPath(), 'paperdeck_cache.db')),
+    () async {
+      final path = p.join(await getDatabasesPath(), LocalStorage.cacheDatabase);
+      return opened = await CacheDb.open(path, cipher: await sideCipher(path, kv));
+    },
   );
+  try {
+    await show();
+  } finally {
+    // The app may replace the file while this isolate lives on.
+    await opened?.close();
+  }
   final url = hostedBuildConfig().url;
   if (url.isEmpty) return;
   try {

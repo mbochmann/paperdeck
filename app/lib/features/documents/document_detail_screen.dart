@@ -1,7 +1,5 @@
 import '../reminders/document_reminder.dart';
 
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -24,7 +22,9 @@ import 'document_tabs.dart';
 import 'edit_document_screen.dart';
 import '../payment/payment_screen.dart';
 import '../sharelinks/share_links_sheet.dart';
+import '../../core/storage/cache_db.dart';
 import '../../core/storage/offline_ids.dart';
+import '../sync/offline_storage.dart';
 import '../sync/sync_service.dart';
 import 'quick_edit_sheet.dart';
 
@@ -39,14 +39,21 @@ final _detail = FutureProvider.autoDispose.family<Cached<Document>, int>((ref, i
       fetch: () => client.document(id),
       encode: (doc) => doc.toJson(),
       decode: (v) => Document.fromJson(v as Map<String, dynamic>),
+      local: () async {
+        final known = await db.documents.get(account.id, [id]);
+        return known.isEmpty ? null : Cached(known.single);
+      },
     );
   } on ApiException catch (e) {
-    if (!e.isOfflineError) rethrow;
+    final store = ref.read(documentStoreProvider);
+    if (e.fromPaperless && (e.kind == ApiErrorKind.forbidden || e.kind == ApiErrorKind.notFound)) {
+      store.purge(account.id, {id}).ignore();
+    }
+    if (!e.isUnavailable || await db.accessDenied(account.id)) rethrow;
     // A background sync may have downloaded the document before it was ever opened.
-    final offline = await db.offline(account.id, id);
-    if (offline == null || !await File(offline.path).exists()) rethrow;
-    final header = await File(offline.path).openRead(0, 5).expand((chunk) => chunk).toList();
-    final pdf = String.fromCharCodes(header) == '%PDF-';
+    final offline = await store.find(account.id, id);
+    if (offline == null) rethrow;
+    final pdf = offline.path.endsWith('.pdf');
     return Cached(
       Document(
         id: id,
@@ -183,6 +190,7 @@ class _DetailState extends ConsumerState<_Detail> {
           }
           await files.client.deleteDocument(doc.id);
           if (!mounted) return;
+          forgetDocuments(ref, [doc.id]);
           invalidateDocuments(ref);
           showSnack(context, l.docsDeleted);
           back();
@@ -249,7 +257,7 @@ class _DetailState extends ConsumerState<_Detail> {
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
       child: Row(
         children: [
-          thumbnail(doc.modified?.toIso8601String() ?? ''),
+          thumbnail(doc.version ?? ''),
           const SizedBox(width: 12),
           Expanded(
             child: InkWell(
@@ -299,7 +307,8 @@ class _DetailState extends ConsumerState<_Detail> {
     final lookup = ref.watch(lookupProvider).value ?? const Lookup();
     final provider = _detail(widget.id);
     final value = ref.watch(provider);
-    final doc = value.value?.data;
+    // After an error the earlier value is still there: nothing may be done with it.
+    final doc = value.hasError ? null : value.value?.data;
     final settings = ref.watch(appSettingsProvider);
     final kept = ref.watch(offlineIdsProvider).value?.contains(widget.id);
     // With automatic downloads every document is kept anyway; offline, a new copy cannot be fetched.
@@ -408,7 +417,7 @@ class _DetailState extends ConsumerState<_Detail> {
                       child: TabBarView(
                         children: [
                           DocumentPreview(
-                            key: ValueKey((d.id, d.modified)),
+                            key: ValueKey(d.id),
                             doc: d,
                             openOriginal: () => perform(_Action.shareOriginal, d),
                           ),

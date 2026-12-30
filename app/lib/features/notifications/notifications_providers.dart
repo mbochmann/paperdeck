@@ -94,6 +94,7 @@ class NotificationsController extends AsyncNotifier<NotificationsState> {
     if (c == null) return const NotificationsState(items: []);
     final result = await cachedFetch<PushEventPage>(
       ref,
+      pushServer: true,
       key: 'push.events.${c.deviceId}.${unreadOnly ? 'unread' : 'all'}',
       fetch: () async => PushEventPage.fromJson(
         await _withClient(ref, c, (api) => api.listEvents(device: c.deviceId, unread: unreadOnly)),

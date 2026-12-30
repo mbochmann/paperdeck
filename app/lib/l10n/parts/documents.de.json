@@ -99,5 +99,7 @@
   "docsRemoveOffline": "Offline-Kopie entfernen",
   "docsKeptOffline": "Offline verfügbar",
   "docsRemovedOffline": "Offline-Kopie entfernt",
-  "docsOfflineBadge": "Offline verfügbar"
+  "docsOfflineBadge": "Offline verfügbar",
+  "docsOfflineSearch": "Gesucht in Titel, Korrespondent, Typ, Tags, Datum und ASN. Der Dokumenttext ist nur auf dem Server durchsuchbar.",
+  "docsNoTextOffline": "Der Text ist nicht auf diesem Gerät gespeichert. Öffne das Dokument einmal mit Verbindung."
 }
