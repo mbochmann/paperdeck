@@ -43,7 +43,12 @@ class HomeWidgetBridge implements WidgetBridge {
 
   @override
   Future<void> publish(WidgetSnapshot snapshot) async {
-    for (final entry in snapshot.toPrefs().entries) {
+    // The system stores this in plain text: no titles for a widget nobody has placed.
+    final placed = (await HomeWidget.getInstalledWidgets()).any(
+      // The class name is relative to the package when both match.
+      (w) => w.androidClassName?.endsWith(widgetProviderClass.split('.').last) ?? false,
+    );
+    for (final entry in {...snapshot.toPrefs(), if (!placed) WidgetKeys.documents: '[]'}.entries) {
       await HomeWidget.saveWidgetData<Object>(entry.key, entry.value);
     }
     await _redraw();
