@@ -49,21 +49,24 @@ jobs:
       # Both distributions. arm64 only keeps the debug artifact small; release builds cover all ABIs.
       - run: flutter build apk --debug --flavor github --dart-define=DISTRIBUTION=github --target-platform android-arm64
       - run: flutter build apk --debug --flavor play --dart-define=DISTRIBUTION=play --target-platform android-arm64
+      - run: flutter build apk --debug --flavor mb --dart-define=DISTRIBUTION=mb --target-platform android-arm64
       - name: Check that only the GitHub distribution can install packages
         run: |
           aapt2="$ANDROID_HOME/build-tools/37.0.0/aapt2"
           apks=build/app/outputs/flutter-apk
           "$aapt2" dump permissions "$apks/app-github-debug.apk" | grep -q REQUEST_INSTALL_PACKAGES
-          permissions=$("$aapt2" dump permissions "$apks/app-play-debug.apk")
-          if grep -q REQUEST_INSTALL_PACKAGES <<< "$permissions"; then
-            echo '::error::The Play build requests REQUEST_INSTALL_PACKAGES'
-            exit 1
-          fi
+          for flavor in play mb; do
+            permissions=$("$aapt2" dump permissions "$apks/app-$flavor-debug.apk")
+            if grep -q REQUEST_INSTALL_PACKAGES <<< "$permissions"; then
+              echo "::error::The $flavor build requests REQUEST_INSTALL_PACKAGES"
+              exit 1
+            fi
+          done
       # Plugins merge their own backup rules into <application>; the merged manifest must keep backup off.
       - name: Check that app data is excluded from Android backups
         run: |
           aapt2="$ANDROID_HOME/build-tools/37.0.0/aapt2"
-          for apk in build/app/outputs/flutter-apk/app-{github,play}-debug.apk; do
+          for apk in build/app/outputs/flutter-apk/app-{github,play,mb}-debug.apk; do
             tree=$("$aapt2" dump xmltree --file AndroidManifest.xml "$apk")
             backup=$(grep -E 'android:allowBackup\(' <<< "$tree" || true)
             echo "$apk: ${backup:-allowBackup missing}"

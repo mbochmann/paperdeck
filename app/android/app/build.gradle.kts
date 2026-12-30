@@ -54,6 +54,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = "Paperdeck"
     }
 
     dependenciesInfo {
@@ -79,6 +80,18 @@ android {
         create("play") {
             dimension = "distribution"
         }
+        // Personal build of a fork: installs beside the original, without the self-updater.
+        create("mb") {
+            dimension = "distribution"
+            applicationId = "io.github.mbochmann.paperdeck"
+            manifestPlaceholders["appLabel"] = "Paperdeck MB"
+        }
+    }
+
+    sourceSets {
+        getByName("mb") {
+            kotlin.directories.add("src/play/kotlin")
+        }
     }
 
     signingConfigs {
@@ -102,6 +115,13 @@ android {
             isShrinkResources = false
             isMinifyEnabled = false
         }
+    }
+}
+
+androidComponents {
+    onVariants(selector().withFlavor("distribution" to "mb")) { variant ->
+        // Handed over as a file: compressed native libraries make the APK less than half as large.
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
     }
 }
 

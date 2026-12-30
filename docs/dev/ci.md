@@ -58,6 +58,15 @@ flutter build appbundle --release --flavor play --dart-define=DISTRIBUTION=play
 `core/distribution.dart` treats a build as `play` if either the define or the flavor says so, so a forgotten define
 cannot put the updater into a Play build. App CI fails if the Play APK requests `REQUEST_INSTALL_PACKAGES`.
 
+A third flavor, `mb`, is the personal build of a fork: applicationId `io.github.mbochmann.paperdeck`, name "Paperdeck MB",
+its own signing key, no updater, no `FIREBASE_*` or `HOSTED_PUSH_URL` defines. Push works over UnifiedPush only. Native
+libraries are stored compressed because the APK is handed over as a file. Version names look like `0.1.19-mb.1`, tags like
+`mb-0.1.19.1`, which the release workflow (`v*.*.*`) ignores:
+
+```sh
+flutter build apk --release --flavor mb --dart-define=DISTRIBUTION=mb --split-per-abi --target-platform android-arm64
+```
+
 Switching a device between the two channels is the user's concern. It only works in place when both are signed with
 the same certificate (with Play App Signing: upload this key as the app signing key) and the new `versionCode` is not
 lower. The split APKs carry Flutter's per-ABI `versionCode` offsets, the bundle does not, so moving from a split
