@@ -154,11 +154,11 @@ class Preloader {
     int parallel = _parallel,
   }) async {
     var next = 0;
-    var failures = 0;
     var stopped = false;
     Future<void> worker() async {
       while (!stopped && !token.isCancelled && next < items.length) {
         final item = items[next++];
+        var failures = 0;
         for (;;) {
           if (stopped || token.isCancelled || !await allowed()) {
             stopped = true;
@@ -166,7 +166,6 @@ class Preloader {
           }
           try {
             if (!await load(item)) stopped = true;
-            failures = 0;
             break;
           } on ApiException catch (e) {
             // One document that cannot be loaded does not hold up the others.
