@@ -172,9 +172,14 @@ class _AppLockState extends State<AppLock> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        ExcludeFocus(
+        // While the app is only inactive the content keeps its focus below the cover: a password manager's prompt
+        // makes the app inactive and is cancelled as soon as the text field it fills loses the focus.
+        ExcludeSemantics(
           excluding: covered,
-          child: Offstage(offstage: covered, child: widget.child),
+          child: ExcludeFocus(
+            excluding: _locked,
+            child: Offstage(offstage: _locked, child: widget.child),
+          ),
         ),
         if (covered)
           Material(

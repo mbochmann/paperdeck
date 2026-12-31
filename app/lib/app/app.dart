@@ -64,7 +64,8 @@ class PaperdeckApp extends ConsumerWidget {
           );
         }
         return AppLock(
-          enabled: settings.biometricLock,
+          // Without an account there is nothing to protect yet, and a lock would only get in the way of the login.
+          enabled: settings.biometricLock && (session.value?.isLoggedIn ?? false),
           protectScreen: settings.screenshotProtection,
           covered: ref.read(appLockCoverProvider),
           child: Column(

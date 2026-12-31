@@ -45,7 +45,7 @@ void main() {
       final change = tester.binding.handleAppLifecycleStateChanged;
       change(AppLifecycleState.inactive);
       await tester.pump();
-      expect(find.text('private'), findsNothing);
+      expect(find.text('private').hitTestable(), findsNothing);
       change(AppLifecycleState.hidden);
       change(AppLifecycleState.paused);
       now = now.add(Duration(seconds: seconds));
@@ -88,6 +88,33 @@ void main() {
     expect(find.text('private'), findsOneWidget);
   });
 
+  testWidgets('a short interruption covers the content but keeps the focus of a text field', (tester) async {
+    final focus = FocusNode();
+    addTearDown(focus.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [AppLocalizations.delegate],
+        home: AppLock(
+          enabled: true,
+          authenticate: (_) async => true,
+          child: Scaffold(body: TextField(focusNode: focus)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    focus.requestFocus();
+    await tester.pump();
+    final change = tester.binding.handleAppLifecycleStateChanged;
+    change(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(find.byType(TextField).hitTestable(), findsNothing);
+    expect(focus.hasFocus, isTrue);
+    change(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField).hitTestable(), findsOneWidget);
+    expect(focus.hasFocus, isTrue);
+  });
+
   testWidgets('screen privacy hides inactive routes without requiring an app lock', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
@@ -98,10 +125,10 @@ void main() {
     final change = tester.binding.handleAppLifecycleStateChanged;
     change(AppLifecycleState.inactive);
     await tester.pump();
-    expect(find.text('private'), findsNothing);
+    expect(find.text('private').hitTestable(), findsNothing);
     change(AppLifecycleState.resumed);
     await tester.pump();
-    expect(find.text('private'), findsOneWidget);
+    expect(find.text('private').hitTestable(), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('applies FLAG_SECURE on start and when changed', (tester) async {

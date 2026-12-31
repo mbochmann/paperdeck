@@ -21,6 +21,8 @@ and [Semantic Versioning](https://semver.org/). Dates indicate publication.
 - Lists, labels, saved views, the home screen and document details appear at once from the device and are updated in the
   background without moving the list.
 - The app lock is on from the first start if the device has a screen lock. The settings turn it off.
+- Filling in the login with a password manager works again: its fingerprint prompt no longer disappears at once. The app
+  lock applies only once an account is set up.
 - PDFs are displayed from memory. No unencrypted copy is written while viewing.
 - When the server refuses access, the stored data it refers to is no longer shown.
 

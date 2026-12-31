@@ -22,6 +22,8 @@ und [Semantic Versioning](https://semver.org/lang/de/). Die Daten geben die Ver�
 - Listen, Labels, gespeicherte Ansichten, Startseite und Dokumentdetails erscheinen sofort vom Ger채t und werden im
   Hintergrund aktualisiert, ohne dass die Liste springt.
 - Die App-Sperre ist ab dem ersten Start an, wenn das Ger채t eine Bildschirmsperre hat. In den Einstellungen l채sst sie sich ausschalten.
+- Die Anmeldung l채sst sich wieder mit einem Passwort-Manager ausf체llen: Seine Fingerabdruck-Abfrage verschwindet nicht mehr
+  sofort. Die App-Sperre greift erst, wenn ein Konto eingerichtet ist.
 - PDFs werden aus dem Arbeitsspeicher angezeigt. Beim Ansehen entsteht keine unverschl체sselte Kopie.
 - Verweigert der Server den Zugriff, werden die betroffenen gespeicherten Daten nicht mehr angezeigt.
 
