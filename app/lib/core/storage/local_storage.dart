@@ -22,6 +22,7 @@ class LocalStorage {
   LocalStorage({
     required this.preferences,
     required this.keys,
+    this.sweep = true,
     Future<String> Function()? databases,
     Future<Directory> Function()? support,
     Future<Directory> Function()? cache,
@@ -31,6 +32,9 @@ class LocalStorage {
 
   final SharedPreferences preferences;
   final CacheKeyStore keys;
+
+  /// Whether [open] removes the readable files a former run left in the cache.
+  final bool sweep;
   final Future<String> Function() databases;
   final Future<Directory> Function() support;
   final Future<Directory> Function() cache;
@@ -84,7 +88,7 @@ class LocalStorage {
 
   Future<CacheDb> _open() async {
     await closeSideDatabases();
-    await sweepTemporaryFiles(await cache());
+    if (sweep) await sweepTemporaryFiles(await cache());
     final encrypt = encrypted(preferences);
     var key = await _loadKey();
     if (key == null) {
@@ -309,14 +313,19 @@ const _temporaryNames = {'share_plus', 'file_picker', 'file_picker_save', 'giroc
 Future<void> sweepTemporaryFiles(Directory cache) async {
   if (!await cache.exists()) return;
   final incoming = Directory(p.join(cache.path, 'shared'));
+  final picked = Directory(p.join(cache.path, 'picked'));
   for (final entry in [
     ...await cache.list(followLinks: false).toList(),
     if (await incoming.exists()) ...await incoming.list(followLinks: false).toList(),
+    if (await picked.exists()) ...await picked.list(followLinks: false).toList(),
   ]) {
     final name = p.basename(entry.path);
     if (p.equals(entry.parent.path, incoming.path)) {
       // Files shared into the app; the newest may be what it was just started for.
       if (DateTime.now().difference((await entry.stat()).modified) < const Duration(minutes: 10)) continue;
+    } else if (p.equals(entry.parent.path, picked.path)) {
+      // Handed to another app, which may read them again while its form or draft is open.
+      if (DateTime.now().difference((await entry.stat()).modified) < const Duration(days: 1)) continue;
     } else if (!name.startsWith('paperdeck-') && !_temporaryNames.contains(name)) {
       continue;
     }

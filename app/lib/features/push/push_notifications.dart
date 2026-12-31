@@ -175,7 +175,8 @@ Future<void> showPush(Json data) async {
   final event = PushPayload(data);
   final id = event.id;
   if (id == null || id.isEmpty || event.type == null) return;
-  // A GitHub release announced by the own push server is only for the build that updates itself from there.
+  // Only the GitHub build updates itself from GitHub releases: Google Play updates the Play build, and a release is
+  // the regular app, neither the dev build nor the personal build of a fork.
   if (event.type == 'app_update' && buildDistribution != Distribution.github) return;
   // The own push server and the app's update check must not announce the same release twice.
   final release = event.type == 'app_update' ? Version.tryParse('${data['release']}') : null;

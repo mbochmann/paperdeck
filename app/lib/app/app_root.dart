@@ -12,6 +12,7 @@ import '../core/storage/cache_db.dart';
 import '../core/storage/local_storage.dart';
 import '../core/theme/app_theme.dart';
 import '../core/widgets/common.dart';
+import '../features/pick/pick_bridge.dart';
 import '../l10n/gen/app_localizations.dart';
 import 'app.dart';
 
@@ -27,6 +28,7 @@ class AppRoot extends StatefulWidget {
     required this.preferences,
     required this.open,
     this.opening,
+    this.pick,
     this.child = const PaperdeckApp(),
   });
 
@@ -35,6 +37,9 @@ class AppRoot extends StatefulWidget {
 
   /// A call of [open] that is already under way.
   final Future<CacheDb>? opening;
+
+  /// What another app's file chooser asked for, if it opened the app.
+  final PickRequest? pick;
   final Widget child;
 
   @override
@@ -119,6 +124,7 @@ class _AppRootState extends State<AppRoot> {
         sharedPreferencesProvider.overrideWithValue(widget.preferences),
         cacheDbProvider.overrideWithValue(db),
         reopenStorageProvider.overrideWithValue(_reopen),
+        pickRequestProvider.overrideWithValue(widget.pick),
       ],
       child: widget.child,
     );

@@ -154,6 +154,7 @@ enum _Action {
 
 class _DetailState extends ConsumerState<_Detail> {
   bool busy = false;
+  bool previewZoomed = false;
   void back() {
     if (context.canPop()) {
       context.pop();
@@ -415,11 +416,16 @@ class _DetailState extends ConsumerState<_Detail> {
                     ),
                     Expanded(
                       child: TabBarView(
+                        // A zoomed preview needs horizontal drags for panning; the tabs stay reachable by tap.
+                        physics: previewZoomed ? const NeverScrollableScrollPhysics() : null,
                         children: [
                           DocumentPreview(
                             key: ValueKey(d.id),
                             doc: d,
                             openOriginal: () => perform(_Action.shareOriginal, d),
+                            onZoomedChanged: (value) {
+                              if (mounted) setState(() => previewZoomed = value);
+                            },
                           ),
                           DocumentDetails(doc: d, lookup: lookup),
                           DocumentContent(doc: d),
